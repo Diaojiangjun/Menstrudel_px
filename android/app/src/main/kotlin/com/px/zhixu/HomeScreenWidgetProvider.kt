@@ -1,4 +1,4 @@
-package com.example.menstrudel
+package com.px.zhixu
 
 import android.appwidget.AppWidgetManager
 import android.app.PendingIntent

@@ -1,4 +1,4 @@
-package com.example.menstrudel
+package com.px.zhixu
 
 import io.flutter.embedding.android.FlutterActivity
 
