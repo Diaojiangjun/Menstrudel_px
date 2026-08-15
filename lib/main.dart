@@ -21,8 +21,7 @@ class ZhixuApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = StorageService().getSettings();
-    final needsLock = settings.pinCode != null && settings.pinCode!.isNotEmpty ||
-        settings.useBiometricLock;
+    final needsLock = settings.pinCode != null && settings.pinCode!.isNotEmpty;
 
     Widget home;
     if (!settings.onboardingDone) {

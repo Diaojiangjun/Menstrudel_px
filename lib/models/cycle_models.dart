@@ -540,7 +540,6 @@ class PeriodStats {
 class CycleSettings {
   int defaultCycleLength;
   int defaultPeriodLength;
-  bool useBiometricLock;
   bool usePinLock;
   String? pinCode;
   bool reminderEnabled;
@@ -564,7 +563,6 @@ class CycleSettings {
   CycleSettings({
     this.defaultCycleLength = 28,
     this.defaultPeriodLength = 5,
-    this.useBiometricLock = true,
     this.usePinLock = true,
     this.pinCode,
     this.reminderEnabled = true,
@@ -589,7 +587,6 @@ class CycleSettings {
   Map<String, dynamic> toJson() => {
         'defaultCycleLength': defaultCycleLength,
         'defaultPeriodLength': defaultPeriodLength,
-        'useBiometricLock': useBiometricLock,
         'usePinLock': usePinLock,
         'pinCode': pinCode,
         'reminderEnabled': reminderEnabled,
@@ -614,7 +611,6 @@ class CycleSettings {
   factory CycleSettings.fromJson(Map<String, dynamic> json) => CycleSettings(
         defaultCycleLength: json['defaultCycleLength'] as int? ?? 28,
         defaultPeriodLength: json['defaultPeriodLength'] as int? ?? 5,
-        useBiometricLock: json['useBiometricLock'] as bool? ?? true,
         usePinLock: json['usePinLock'] as bool? ?? true,
         pinCode: json['pinCode'] as String?,
         reminderEnabled: json['reminderEnabled'] as bool? ?? true,

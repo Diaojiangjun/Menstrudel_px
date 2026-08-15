@@ -38,13 +38,12 @@ class PrivacyScreen extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               _section(
-                icon: Icons.fingerprint,
+                icon: Icons.pin_outlined,
                 color: AppColors.lavender,
                 bg: const Color(0xFFF5F1F8),
-                title: '生物识别与密码',
-                body: '指纹 / 面容锁由系统自带的 local_auth 提供，'
-                    '你的生物特征模板不会离开设备，知序 仅收到“验证通过 / 失败”的结果。'
-                    '数字密码也仅保存在本机。',
+                title: '数字密码',
+                body: '解锁知序 的数字密码仅保存在本机，'
+                    '不会上传到任何服务器，也不会离开这台设备。',
               ),
               const SizedBox(height: 14),
               _section(

@@ -46,9 +46,6 @@
     </application>
     <!-- 本地通知：Android 13+ 需要此权限才能显示提醒 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- 生物识别（面容 / 指纹）解锁必备权限；缺失会导致 local_auth 无法调起系统验证 -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
-    <uses-permission android:name="android.permission.USE_FINGERPRINT"/>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
          https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.

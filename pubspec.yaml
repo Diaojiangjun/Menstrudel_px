@@ -43,9 +43,6 @@ dependencies:
   hive: ^2.2.3
   hive_flutter: ^1.1.0
 
-  # Biometric / device authentication
-  local_auth: ^2.3.0
-
   # Calendar view
   table_calendar: ^3.0.9
 

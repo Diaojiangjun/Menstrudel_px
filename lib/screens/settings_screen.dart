@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:open_filex/open_filex.dart';
 import '../models/cycle_models.dart';
-import '../services/auth_service.dart';
 import '../services/cycle_service.dart';
 import '../services/export_service.dart';
 import '../services/report_service.dart';
@@ -24,7 +23,6 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _storage = StorageService();
-  final _auth = AuthService();
 
   Future<void> _saveSettings(CycleSettings s) async {
     await CycleService.instance.updateSettings(s);
@@ -55,24 +53,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 16),
               _buildSettingsGroup([
                 _SettingsTile(
-                  icon: Icons.fingerprint,
-                  iconColor: AppColors.rosePrimary,
-                  bgColor: AppColors.roseSoft,
-                  title: '指纹 / 面容锁',
-                  subtitle: '解锁时验证身份',
-                  trailing: Switch(
-                    value: settings.useBiometricLock,
-                    onChanged: _updateBiometric,
-                    activeThumbColor: AppColors.rosePrimary,
-                    activeTrackColor: AppColors.rosePrimary.withValues(alpha: 0.4),
-                  ),
-                ),
-                _SettingsTile(
                   icon: Icons.pin_outlined,
                   iconColor: AppColors.periwinkle,
                   bgColor: AppColors.periwinkleSoft,
                   title: '数字密码',
-                  subtitle: '备用解锁方式',
+                  subtitle: '用于解锁知序',
                   trailing: TextButton(
                     onPressed: _setPin,
                     child: const Text('设置', style: TextStyle(color: AppColors.rosePrimary)),
@@ -568,20 +553,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         }).toList(),
       ),
     );
-  }
-
-  Future<void> _updateBiometric(bool value) async {
-    final settings = _storage.getSettings();
-    if (value && !await _auth.canCheckBiometrics()) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前设备未设置生物识别')),
-      );
-      return;
-    }
-    settings.useBiometricLock = value;
-    await _storage.saveSettings(settings);
-    if (mounted) setState(() {});
   }
 
   void _setPin() {

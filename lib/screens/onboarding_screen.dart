@@ -20,7 +20,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   late bool _reminderEnabled;
   late int _reminderDaysBefore;
   late bool _fertilityEnabled;
-  late bool _biometric;
   final _usernameController = TextEditingController();
   final _heightController = TextEditingController();
 
@@ -33,7 +32,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _reminderEnabled = s.reminderEnabled;
     _reminderDaysBefore = s.reminderDaysBefore;
     _fertilityEnabled = s.fertilityReminderEnabled;
-    _biometric = s.useBiometricLock;
     _usernameController.text = s.username ?? '';
     _heightController.text = s.heightCm?.round().toString() ?? '';
   }
@@ -59,7 +57,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       ..reminderEnabled = _reminderEnabled
       ..reminderDaysBefore = _reminderDaysBefore
       ..fertilityReminderEnabled = _fertilityEnabled
-      ..useBiometricLock = _biometric
       ..onboardingDone = true;
 
     if (_reminderEnabled || _fertilityEnabled) {
@@ -175,20 +172,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       onChanged: (v) => setState(() => _fertilityEnabled = v),
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              _buildCard(
-                title: '隐私保护',
-                hint: '数据只留在这台手机',
-                child: _buildToggle(
-                  icon: Icons.fingerprint,
-                  color: AppColors.rosePrimary,
-                  bg: AppColors.roseSoft,
-                  label: '指纹 / 面容锁',
-                  subtitle: '解锁时验证身份',
-                  value: _biometric,
-                  onChanged: (v) => setState(() => _biometric = v),
                 ),
               ),
               const SizedBox(height: 24),
