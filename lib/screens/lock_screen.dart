@@ -9,7 +9,11 @@ import 'main_shell.dart';
 /// - 当用户还没有设置过 PIN（pinCode 为空）时，进入【设置模式】：
 ///   引导选择面容/指纹或数字密码，并允许跳过。
 /// - 当用户已有 PIN 时，进入【验证模式】：
-///   自动尝试生物识别，失败后可改用数字密码。
+///   点击圆形指纹按钮调起系统原生生物识别弹窗；失败显示红色提示；
+///   验证失败 3 次后仍可改用数字密码。
+///
+/// 坑：Android / iOS 均不允许 App 直接读取指纹传感器，必须调用系统 API。
+/// 因此指纹按钮只是装饰触发器，真正的识别由系统完成。
 class LockScreen extends StatefulWidget {
   const LockScreen({super.key});
 
@@ -24,7 +28,7 @@ class _LockScreenState extends State<LockScreen>
 
   bool _isLoading = false;
   bool _biometricAvailable = false;
-  String? _statusMessage;
+  String? _errorTip;
   int _bioFailures = 0;
 
   late final AnimationController _pulseController;
@@ -35,7 +39,7 @@ class _LockScreenState extends State<LockScreen>
   /// 设置中是否启用了生物识别。
   bool get _biometricEnabled => _storage.getSettings().useBiometricLock;
 
-  /// 是否展示生物识别区域。
+  /// 是否展示生物识别按钮。
   /// 首次设置模式下，只要设备支持就展示；日常验证模式下还需设置中已开启。
   bool get _showBiometric =>
       _biometricAvailable && (_isSetupMode || _biometricEnabled);
@@ -45,7 +49,7 @@ class _LockScreenState extends State<LockScreen>
     super.initState();
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1600),
+      duration: const Duration(milliseconds: 1800),
     )..repeat(reverse: true);
     _initAvailability();
   }
@@ -61,9 +65,9 @@ class _LockScreenState extends State<LockScreen>
     if (!mounted) return;
     setState(() => _biometricAvailable = available);
 
-    // 验证模式下且支持生物识别，自动触发一次。
+    // 验证模式下且支持生物识别，自动触发一次系统弹窗。
     if (!_isSetupMode && _showBiometric) {
-      Future.delayed(const Duration(milliseconds: 400), _tryBiometric);
+      Future.delayed(const Duration(milliseconds: 500), _tryBiometric);
     }
   }
 
@@ -77,7 +81,7 @@ class _LockScreenState extends State<LockScreen>
     if (_isLoading || !_showBiometric) return;
     setState(() {
       _isLoading = true;
-      _statusMessage = null;
+      _errorTip = null;
     });
 
     final ok = await _auth.authenticateWithBiometrics(
@@ -95,23 +99,18 @@ class _LockScreenState extends State<LockScreen>
 
     _bioFailures++;
     if (_bioFailures >= 3 && !_isSetupMode) {
-      _setStatus('多次识别失败，请使用数字密码解锁');
+      _setError('多次识别失败，请使用数字密码');
     } else {
-      _setStatus('验证失败，请重试');
+      _setError('验证失败，请重试');
     }
   }
 
-  void _setStatus(String message) {
-    setState(() => _statusMessage = message);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.all(16),
-      ),
-    );
+  void _setError(String message) {
+    setState(() => _errorTip = message);
+  }
+
+  void _clearError() {
+    if (_errorTip != null) setState(() => _errorTip = null);
   }
 
   Future<void> _skipLock() async {
@@ -120,6 +119,7 @@ class _LockScreenState extends State<LockScreen>
   }
 
   void _showPinSetupDialog() {
+    _clearError();
     final pinController = TextEditingController();
     final confirmController = TextEditingController();
     String? error;
@@ -202,6 +202,7 @@ class _LockScreenState extends State<LockScreen>
   }
 
   void _showPinVerifyDialog() {
+    _clearError();
     final pinController = TextEditingController();
     String? error;
 
@@ -263,97 +264,128 @@ class _LockScreenState extends State<LockScreen>
     final isSmallScreen = screenHeight < 700;
 
     return Scaffold(
-      backgroundColor: AppColors.bgPage,
-      body: Stack(
-        children: [
-          Positioned(
-            top: -40,
-            left: -50,
-            child: Container(
-              width: 220,
-              height: 220,
-              decoration: BoxDecoration(
-                color: const Color(0xFFFBD3E0).withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(110),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFFFFF0F3), // 顶部柔和粉
+              Color(0xFFFDF8FF), // 中部偏白
+              Color(0xFFF5F1FC), // 底部淡紫
+            ],
+          ),
+        ),
+        child: Stack(
+          children: [
+            // 左上玫瑰色装饰圆
+            Positioned(
+              top: screenHeight * -0.08,
+              left: screenHeight * -0.08,
+              child: Container(
+                width: screenHeight * 0.38,
+                height: screenHeight * 0.38,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFFBC8D7).withValues(alpha: 0.42),
+                ),
               ),
             ),
-          ),
-          Positioned(
-            bottom: -50,
-            right: -60,
-            child: Container(
-              width: 200,
-              height: 200,
-              decoration: BoxDecoration(
-                color: const Color(0xFFE6DEF7).withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(100),
+            // 右上淡紫色小圆
+            Positioned(
+              top: screenHeight * 0.06,
+              right: screenHeight * -0.06,
+              child: Container(
+                width: screenHeight * 0.22,
+                height: screenHeight * 0.22,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.lavender.withValues(alpha: 0.16),
+                ),
               ),
             ),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  const Spacer(flex: 2),
-                  Expanded(
-                    flex: 10,
-                    child: SingleChildScrollView(
-                      physics: const ClampingScrollPhysics(),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: isSmallScreen ? 420 : 480,
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            _buildAppHeader(),
-                            SizedBox(height: isSmallScreen ? 36 : 48),
-                            if (_showBiometric) ...[
-                              _buildBiometricButton(),
-                              const SizedBox(height: 16),
-                              _buildBiometricHint(),
-                            ],
-                            if (!_showBiometric && !_isSetupMode) ...[
-                              _buildNoBiometricNotice(),
-                              const SizedBox(height: 16),
-                            ],
-                            if (_isSetupMode && !_showBiometric) ...[
-                              _buildSetupIntro(),
-                              const SizedBox(height: 24),
-                            ],
-                            const SizedBox(height: 12),
-                            _buildPinButton(),
-                            if (_isSetupMode) ...[
-                              const SizedBox(height: 16),
-                              _buildSkipButton(),
-                            ],
-                            if (_statusMessage != null) ...[
-                              const SizedBox(height: 12),
-                              Text(
-                                _statusMessage!,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.rosePrimary,
-                                  fontWeight: FontWeight.w500,
+            // 右下淡紫装饰圆
+            Positioned(
+              bottom: screenHeight * -0.12,
+              right: screenHeight * -0.08,
+              child: Container(
+                width: screenHeight * 0.45,
+                height: screenHeight * 0.45,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFD8D4F7).withValues(alpha: 0.38),
+                ),
+              ),
+            ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Spacer(flex: 2),
+                    Expanded(
+                      flex: 10,
+                      child: SingleChildScrollView(
+                        physics: const ClampingScrollPhysics(),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: isSmallScreen ? 420 : 480,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              _buildAppHeader(),
+                              SizedBox(height: isSmallScreen ? 40 : 52),
+                              if (_showBiometric) ...[
+                                _buildBiometricButton(),
+                                const SizedBox(height: 18),
+                                _buildBiometricHint(),
+                                const SizedBox(height: 28),
+                              ],
+                              if (!_showBiometric && !_isSetupMode) ...[
+                                _buildNoBiometricNotice(),
+                                const SizedBox(height: 28),
+                              ],
+                              if (_isSetupMode && !_showBiometric) ...[
+                                _buildSetupIntro(),
+                                const SizedBox(height: 28),
+                              ],
+                              _buildPinButton(),
+                              if (_isSetupMode) ...[
+                                const SizedBox(height: 16),
+                                _buildSkipButton(),
+                              ],
+                              if (_errorTip != null) ...[
+                                const SizedBox(height: 16),
+                                Text(
+                                  _errorTip!,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    color: AppColors.rosePrimary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
-                              ),
+                              ] else ...[
+                                const SizedBox(height: 16),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  _buildPrivacyBadge(),
-                  SizedBox(
-                      height:
-                          MediaQuery.of(context).padding.bottom > 0 ? 12 : 20),
-                ],
+                    _buildPrivacyBadge(),
+                    SizedBox(
+                        height: MediaQuery.of(context).padding.bottom > 0
+                            ? 12
+                            : 20),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -363,10 +395,10 @@ class _LockScreenState extends State<LockScreen>
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Container(
-          width: 78,
-          height: 78,
+          width: 76,
+          height: 76,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(26),
             gradient: const LinearGradient(
               colors: [Color(0xFFF58CA5), AppColors.rosePrimary, AppColors.roseDeep],
               begin: Alignment.topLeft,
@@ -374,18 +406,18 @@ class _LockScreenState extends State<LockScreen>
             ),
             boxShadow: [
               BoxShadow(
-                color: AppColors.rosePrimary.withValues(alpha: 0.35),
-                blurRadius: 30,
-                offset: const Offset(0, 14),
-                spreadRadius: -6,
+                color: AppColors.rosePrimary.withValues(alpha: 0.32),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+                spreadRadius: -4,
               ),
             ],
           ),
           child: const Center(
-            child: Icon(Icons.nights_stay, color: Colors.white, size: 38),
+            child: Icon(Icons.nights_stay, color: Colors.white, size: 36),
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 22),
         Text(
           _isSetupMode ? '设置解锁方式' : '欢迎回来',
           textAlign: TextAlign.center,
@@ -396,7 +428,7 @@ class _LockScreenState extends State<LockScreen>
             letterSpacing: 0.5,
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         Text(
           _isSetupMode
               ? '选择一种方式保护你的经期日记'
@@ -416,7 +448,7 @@ class _LockScreenState extends State<LockScreen>
     return AnimatedBuilder(
       animation: _pulseController,
       builder: (context, child) {
-        final scale = _isLoading ? 1.0 : 1.0 + _pulseController.value * 0.03;
+        final scale = _isLoading ? 1.0 : 1.0 + _pulseController.value * 0.025;
         return Transform.scale(
           scale: scale,
           child: child,
@@ -428,49 +460,44 @@ class _LockScreenState extends State<LockScreen>
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: _isLoading ? null : _tryBiometric,
-          splashColor: AppColors.rosePrimary.withValues(alpha: 0.15),
-          highlightColor: AppColors.rosePrimary.withValues(alpha: 0.08),
+          splashColor: AppColors.rosePrimary.withValues(alpha: 0.12),
+          highlightColor: AppColors.rosePrimary.withValues(alpha: 0.06),
           child: Container(
-            width: 124,
-            height: 124,
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
+            width: 132,
+            height: 132,
+            decoration: const BoxDecoration(
               shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                colors: [Color(0xFFF58CA5), AppColors.rosePrimary, AppColors.roseDeep],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+              color: AppColors.bgCard,
+              border: Border.fromBorderSide(
+                BorderSide(
+                  color: AppColors.rosePrimary,
+                  width: 3,
+                ),
               ),
               boxShadow: [
                 BoxShadow(
-                  color: AppColors.rosePrimary.withValues(alpha: 0.28),
-                  blurRadius: 30,
-                  offset: const Offset(0, 14),
+                  color: Color(0x26E15F86),
+                  blurRadius: 24,
+                  offset: Offset(0, 10),
                   spreadRadius: -2,
                 ),
               ],
             ),
-            child: Container(
-              decoration: const BoxDecoration(
-                color: AppColors.bgCard,
-                shape: BoxShape.circle,
-              ),
-              child: Center(
-                child: _isLoading
-                    ? const SizedBox(
-                        width: 34,
-                        height: 34,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 3,
-                          color: AppColors.rosePrimary,
-                        ),
-                      )
-                    : const Icon(
-                        Icons.fingerprint,
-                        size: 54,
+            child: Center(
+              child: _isLoading
+                  ? const SizedBox(
+                      width: 34,
+                      height: 34,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
                         color: AppColors.rosePrimary,
                       ),
-              ),
+                    )
+                  : const Icon(
+                      Icons.fingerprint,
+                      size: 56,
+                      color: AppColors.rosePrimary,
+                    ),
             ),
           ),
         ),
@@ -527,8 +554,8 @@ class _LockScreenState extends State<LockScreen>
   Widget _buildPinButton() {
     final label = _isSetupMode ? '设置数字密码' : '改用数字密码';
     return SizedBox(
-      width: 200,
-      height: 48,
+      width: 220,
+      height: 50,
       child: OutlinedButton.icon(
         onPressed: _isSetupMode ? _showPinSetupDialog : _showPinVerifyDialog,
         icon: const Icon(Icons.pin_outlined, size: 18),
@@ -537,8 +564,10 @@ class _LockScreenState extends State<LockScreen>
           side: const BorderSide(color: Color(0xFFE5D0D8)),
           backgroundColor: AppColors.bgCard,
           foregroundColor: AppColors.textSecondary,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(100)),
+          textStyle:
+              const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
       ),
     );
