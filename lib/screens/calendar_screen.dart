@@ -95,6 +95,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         },
         calendarFormat: CalendarFormat.month,
         startingDayOfWeek: StartingDayOfWeek.monday,
+        daysOfWeekHeight: 30,
         headerStyle: const HeaderStyle(
           titleCentered: true,
           formatButtonVisible: false,
@@ -131,6 +132,26 @@ class _CalendarScreenState extends State<CalendarScreen> {
           outsideTextStyle: const TextStyle(color: AppColors.textTertiary),
         ),
         calendarBuilders: CalendarBuilders(
+          dowBuilder: (context, day) {
+            final label = DateFormat.E('zh_CN').format(day); // 周一 .. 周日
+            final isWeekend =
+                day.weekday == DateTime.saturday || day.weekday == DateTime.sunday;
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4, top: 2),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isWeekend
+                        ? AppColors.textSecondary
+                        : AppColors.textTertiary,
+                  ),
+                ),
+              ),
+            );
+          },
           defaultBuilder: (context, day, focusedMonth) =>
               _buildMarkedCell(svc, day, isToday: false, isSelected: false),
           todayBuilder: (context, day, focusedMonth) =>

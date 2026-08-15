@@ -360,6 +360,7 @@ class _LockScreenState extends State<LockScreen>
 
   Widget _buildAppHeader() {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Container(
           width: 78,
