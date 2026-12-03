@@ -3,16 +3,21 @@ import 'package:fl_chart/fl_chart.dart';
 import '../models/cycle_models.dart';
 import '../services/cycle_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/insight_aggregator.dart';
 
 enum _TimeRange { week, month, cycle, all }
 
 extension _TimeRangeX on _TimeRange {
   String get label {
     switch (this) {
-      case _TimeRange.week: return '7天';
-      case _TimeRange.month: return '30天';
-      case _TimeRange.cycle: return '本周期';
-      case _TimeRange.all: return '全部';
+      case _TimeRange.week:
+        return '7天';
+      case _TimeRange.month:
+        return '30天';
+      case _TimeRange.cycle:
+        return '本周期';
+      case _TimeRange.all:
+        return '全部';
     }
   }
 }
@@ -29,12 +34,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
   int _rangeDays(CycleService svc) {
     switch (_range) {
-      case _TimeRange.week: return 7;
-      case _TimeRange.month: return 30;
+      case _TimeRange.week:
+        return 7;
+      case _TimeRange.month:
+        return 30;
       case _TimeRange.cycle:
         if (svc.periods.isEmpty) return 7;
         final start = svc.periods.last.startDate;
-        final d = svc.today
+        final d =
+            svc.today
                 .difference(DateTime(start.year, start.month, start.day))
                 .inDays +
             1;
@@ -42,11 +50,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
       case _TimeRange.all:
         final logs = svc.validLogs;
         if (logs.isEmpty) return 7;
-        final earliest =
-            logs.map((l) => l.date).reduce((a, b) => a.isBefore(b) ? a : b);
-        final d = svc.today
+        final earliest = logs
+            .map((l) => l.date)
+            .reduce((a, b) => a.isBefore(b) ? a : b);
+        final d =
+            svc.today
                 .difference(
-                    DateTime(earliest.year, earliest.month, earliest.day))
+                  DateTime(earliest.year, earliest.month, earliest.day),
+                )
                 .inDays +
             1;
         return d.clamp(7, 365);
@@ -61,13 +72,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
         final svc = CycleService.instance;
         final cycleStats = svc.cycleStats;
         final periodStats = svc.periodStats;
-        final trend = svc.cycleLengthTrend();
-        final symptoms = svc.symptomFrequencies();
-        final moods = svc.moodFrequencies();
+        final comparisons = svc.cycleComparisons();
+        final phaseStats = svc.symptomPhaseStats();
         final days = _rangeDays(svc);
         final from = svc.today.subtract(Duration(days: days - 1));
         final moodStack = svc.moodStackByDay(days: days);
         final symptomStack = svc.symptomStackByDay(days: days);
+        // 标签统计与柱状图同范围，避免「记录 1 天却出现 4 种症状」的错位。
+        final symptoms = _freqFromStack(symptomStack);
+        final moods = _freqFromStack(moodStack);
         final pains = svc.painFrequencies();
         final weightTrend = svc.weightTrend(from: from);
         final bmi = svc.currentBmi;
@@ -100,9 +113,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   const SizedBox(height: 18),
                   _buildWeightCard(weightTrend, bmi, svc),
                   const SizedBox(height: 18),
-                  _buildTrendCard(trend),
+                  _buildCycleCompareCard(comparisons),
                   const SizedBox(height: 18),
                   _buildSymptomStackCard(symptomStack, symptoms),
+                  const SizedBox(height: 18),
+                  _buildSymptomPhaseCard(phaseStats),
                   const SizedBox(height: 18),
                   _buildMoodStackCard(moodStack, moods),
                   const SizedBox(height: 18),
@@ -141,8 +156,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   boxShadow: selected
                       ? [
                           BoxShadow(
-                            color:
-                                AppColors.textPrimary.withValues(alpha: 0.06),
+                            color: AppColors.textPrimary.withValues(
+                              alpha: 0.06,
+                            ),
                             blurRadius: 8,
                             offset: const Offset(0, 2),
                           ),
@@ -154,9 +170,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     r.label,
                     style: TextStyle(
                       fontSize: 13,
-                      fontWeight: selected
-                          ? FontWeight.w600
-                          : FontWeight.w500,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                       color: selected
                           ? AppColors.rosePrimary
                           : AppColors.textSecondary,
@@ -243,95 +257,142 @@ class _InsightsScreenState extends State<InsightsScreen> {
       tween: Tween(begin: 0.0, end: 1.0),
       builder: (context, v, c) => Opacity(
         opacity: v,
-        child: Transform.translate(
-          offset: Offset(0, (1 - v) * 12),
-          child: c,
-        ),
+        child: Transform.translate(offset: Offset(0, (1 - v) * 12), child: c),
       ),
       child: child,
     );
   }
 
   Widget _buildStatsRow(CycleStats? cycleStats, PeriodStats? periodStats) {
-    final avgCycle = cycleStats?.averageCycleLength ?? 28;
+    final avgCycle = cycleStats?.averageCycleLength;
     final avgPeriod = periodStats?.averageLength ?? 0;
     final deviation = cycleStats == null
         ? 0
         : (cycleStats.longestCycleLength - cycleStats.shortestCycleLength);
 
     final stats = [
-      _Stat('平均周期', '$avgCycle', '天'),
-      _Stat('平均经期', avgPeriod > 0 ? '$avgPeriod' : '—', '天'),
-      _Stat('周期波动', '±$deviation', '天'),
+      _Stat('平均周期', avgCycle?.toString() ?? '—', avgCycle == null ? '' : '天'),
+      _Stat(
+        '平均经期',
+        avgPeriod > 0 ? '$avgPeriod' : '—',
+        avgPeriod > 0 ? '天' : '',
+      ),
+      _Stat(
+        '周期波动',
+        cycleStats == null ? '—' : '±$deviation',
+        cycleStats == null ? '' : '天',
+      ),
     ];
     return Row(
       children: stats
-          .map((s) => Expanded(
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        AppColors.bgCard,
-                        AppColors.bgCard.withValues(alpha: 0.8),
-                      ],
+          .map(
+            (s) => Expanded(
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      AppColors.bgCard,
+                      AppColors.bgCard.withValues(alpha: 0.8),
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.textPrimary.withValues(alpha: 0.04),
+                      blurRadius: 20,
+                      offset: const Offset(0, 6),
                     ),
-                    borderRadius: BorderRadius.circular(18),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.textPrimary.withValues(alpha: 0.04),
-                        blurRadius: 20,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      Text(s.value,
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.rosePrimary,
-                            letterSpacing: -0.5,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          )),
-                      const SizedBox(height: 2),
-                      Text(s.unit,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textSecondary,
-                            fontWeight: FontWeight.w400,
-                          )),
-                      const SizedBox(height: 2),
-                      Text(s.label,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textTertiary,
-                            fontWeight: FontWeight.w500,
-                          )),
-                    ],
-                  ),
+                  ],
                 ),
-              ))
+                child: Column(
+                  children: [
+                    Text(
+                      s.value,
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.rosePrimary,
+                        letterSpacing: -0.5,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.unit,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.label,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textTertiary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
           .toList(),
     );
   }
 
-  Widget _buildTrendCard(List<(String, int)> trend) {
-    final spots = trend.asMap().entries.map((e) {
-      return FlSpot((e.key + 1).toDouble(), e.value.$2.toDouble());
-    }).toList();
+  /// 从每日堆叠数据汇总标签出现天数（降序），与柱状图时间范围保持一致。
+  List<(String, int)> _freqFromStack(List<(DateTime, List<String>)> data) {
+    final counts = <String, int>{};
+    for (final entry in data) {
+      for (final tag in entry.$2) {
+        counts[tag] = (counts[tag] ?? 0) + 1;
+      }
+    }
+    final entries = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return entries.map((e) => (e.key, e.value)).toList();
+  }
 
-    final hasData = spots.isNotEmpty;
-    final maxY = hasData
-        ? (spots.map((s) => s.y).reduce((a, b) => a > b ? a : b) + 3)
-        : 32.0;
-    final minY = hasData
-        ? (spots.map((s) => s.y).reduce((a, b) => a < b ? a : b) - 3)
-        : 24.0;
+  /// 长范围柱状图：数据点多时横向滚动，保证柱子宽度可读。
+  Widget _scrollableBarChart(
+    BarChartData data,
+    int count, {
+    double height = 200,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final desired = count * 26.0;
+        final width = desired > constraints.maxWidth
+            ? desired
+            : constraints.maxWidth;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(width: width, height: height, child: BarChart(data)),
+        );
+      },
+    );
+  }
+
+  /// 周期对比：每个已结束周期一根柱，高于/低于平均值用不同颜色，并叠加平均线。
+  Widget _buildCycleCompareCard(List<CycleComparison> data) {
+    final avg = CycleService.instance.cycleStats?.averageCycleLength;
+    final hasData = data.isNotEmpty;
+    final maxLen = hasData
+        ? data.map((e) => e.length).reduce((a, b) => a > b ? a : b) + 4
+        : 32;
+    final minLen = hasData
+        ? (data.map((e) => e.length).reduce((a, b) => a < b ? a : b) - 4).clamp(
+            0,
+            maxLen,
+          )
+        : 20;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -339,10 +400,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            AppColors.bgCard,
-            AppColors.bgCard.withValues(alpha: 0.85),
-          ],
+          colors: [AppColors.bgCard, AppColors.bgCard.withValues(alpha: 0.85)],
         ),
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
@@ -359,7 +417,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
           Row(
             children: [
               const Text(
-                '周期长度趋势',
+                '周期长度对比',
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
@@ -369,13 +427,16 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ),
               const Spacer(),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.rosePrimary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  '${trend.length}个月',
+                  hasData ? '${data.length} 个周期' : '待记录',
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -385,110 +446,186 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 4),
+          const Text(
+            '高于平均的周期以粉色标示，点按柱子查看与平均值的差异',
+            style: TextStyle(fontSize: 12, color: AppColors.textTertiary),
+          ),
+          const SizedBox(height: 16),
           _entrance(
             SizedBox(
               height: 190,
               child: hasData
-                ? LineChart(
-                    LineChartData(
-                      minY: minY,
-                      maxY: maxY,
-                      gridData: FlGridData(
-                        show: true,
-                        drawVerticalLine: false,
-                        horizontalInterval: 2,
-                        getDrawingHorizontalLine: (_) =>
-                            FlLine(color: AppColors.borderSubtle, strokeWidth: 1),
-                      ),
-                      titlesData: FlTitlesData(
-                        leftTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            interval: 2,
-                            reservedSize: 32,
-                            getTitlesWidget: (v, _) => Text(
-                              '${v.toInt()}',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w500,
-                                color: AppColors.textTertiary,
-                              ),
-                            ),
-                          ),
-                        ),
-                        bottomTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            reservedSize: 28,
-                            getTitlesWidget: (v, _) {
-                              final idx = (v - 1).toInt();
-                              if (idx < 0 || idx >= trend.length) {
-                                return const SizedBox.shrink();
-                              }
-                              return Text(
-                                trend[idx].$1,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
-                                  color: AppColors.textTertiary,
+                  ? _scrollableBarChart(
+                      BarChartData(
+                        alignment: BarChartAlignment.spaceEvenly,
+                        minY: minLen.toDouble(),
+                        maxY: maxLen.toDouble(),
+                        barTouchData: BarTouchData(
+                          enabled: true,
+                          touchTooltipData: BarTouchTooltipData(
+                            tooltipRoundedRadius: 10,
+                            fitInsideHorizontally: true,
+                            fitInsideVertically: true,
+                            getTooltipColor: (_) =>
+                                AppColors.textPrimary.withValues(alpha: 0.92),
+                            getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                              final c = data[groupIndex];
+                              final delta = avg == null ? null : c.length - avg;
+                              final compare = delta == null
+                                  ? ''
+                                  : delta == 0
+                                  ? '\n与平均持平'
+                                  : '\n平均 $avg 天（${delta > 0 ? '+' : ''}$delta）';
+                              return BarTooltipItem(
+                                '${c.startDate.month}月 · ${c.length} 天$compare',
+                                const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white,
+                                  height: 1.4,
                                 ),
                               );
                             },
                           ),
                         ),
-                        rightTitles: AxisTitles(
-                            sideTitles: SideTitles(showTitles: false)),
-                        topTitles: AxisTitles(
-                            sideTitles: SideTitles(showTitles: false)),
-                      ),
-                      borderData: FlBorderData(show: false),
-                      lineBarsData: [
-                        LineChartBarData(
-                          spots: spots,
-                          isCurved: true,
-                          color: AppColors.rosePrimary,
-                          barWidth: 3.5,
-                          isStrokeCapRound: true,
-                          dotData: FlDotData(
-                            show: true,
-                            getDotPainter: (spot, percent, barData, index) =>
-                                FlDotCirclePainter(
-                              radius: 5,
-                              color: Colors.white,
-                              strokeWidth: 2.5,
-                              strokeColor: AppColors.rosePrimary,
+                        borderData: FlBorderData(show: false),
+                        gridData: FlGridData(
+                          show: true,
+                          drawVerticalLine: false,
+                          horizontalInterval: 4,
+                          getDrawingHorizontalLine: (_) => FlLine(
+                            color: AppColors.borderSubtle,
+                            strokeWidth: 1,
+                          ),
+                        ),
+                        extraLinesData: avg == null
+                            ? null
+                            : ExtraLinesData(
+                                horizontalLines: [
+                                  HorizontalLine(
+                                    y: avg.toDouble(),
+                                    color: AppColors.textTertiary.withValues(
+                                      alpha: 0.55,
+                                    ),
+                                    strokeWidth: 1.2,
+                                    dashArray: [4, 4],
+                                    label: HorizontalLineLabel(
+                                      show: true,
+                                      alignment: Alignment.topRight,
+                                      padding: const EdgeInsets.only(
+                                        right: 2,
+                                        bottom: 2,
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 9,
+                                        color: AppColors.textTertiary,
+                                      ),
+                                      labelResolver: (_) => '平均 $avg 天',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                        titlesData: FlTitlesData(
+                          topTitles: AxisTitles(
+                            sideTitles: SideTitles(showTitles: false),
+                          ),
+                          rightTitles: AxisTitles(
+                            sideTitles: SideTitles(showTitles: false),
+                          ),
+                          leftTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              interval: 4,
+                              reservedSize: 30,
+                              getTitlesWidget: (v, _) => Text(
+                                '${v.toInt()}',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.textTertiary,
+                                ),
+                              ),
                             ),
                           ),
-                          belowBarData: BarAreaData(
-                            show: true,
-                            color: AppColors.rosePrimary.withValues(alpha: 0.08),
+                          bottomTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 24,
+                              getTitlesWidget: (v, _) {
+                                final idx = v.toInt();
+                                if (idx < 0 || idx >= data.length) {
+                                  return const SizedBox.shrink();
+                                }
+                                final step = (data.length / 7).ceil().clamp(
+                                  1,
+                                  20,
+                                );
+                                if (idx % step != 0 && idx != data.length - 1) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Text(
+                                  '${data[idx].startDate.month}月',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.textTertiary,
+                                  ),
+                                );
+                              },
+                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  )
-                : const Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.show_chart_outlined,
-                          size: 40,
-                          color: AppColors.textTertiary,
-                        ),
-                        SizedBox(height: 8),
-                        Text(
-                          '记录两次以上经期后展示趋势',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.textSecondary,
+                        barGroups: data.asMap().entries.map((entry) {
+                          final c = entry.value;
+                          final color = avg == null || c.length == avg
+                              ? AppColors.sage
+                              : c.length > avg
+                              ? AppColors.rosePrimary
+                              : AppColors.periwinkle;
+                          return BarChartGroupData(
+                            x: entry.key,
+                            barRods: [
+                              BarChartRodData(
+                                toY: c.length.toDouble(),
+                                width: 20,
+                                color: color,
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(6),
+                                ),
+                                backDrawRodData: BackgroundBarChartRodData(
+                                  show: true,
+                                  toY: maxLen.toDouble(),
+                                  color: AppColors.bgMuted,
+                                ),
+                              ),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+                      data.length,
+                      height: 190,
+                    )
+                  : const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.bar_chart_rounded,
+                            size: 40,
+                            color: AppColors.textTertiary,
                           ),
-                        ),
-                      ],
+                          SizedBox(height: 8),
+                          Text(
+                            '记录两次以上经期后展示周期对比',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
             ),
           ),
         ],
@@ -504,8 +641,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final hasData = recordDays > 0;
     final symptomTypes = freq.length;
     final topSymptom = freq.isNotEmpty ? resolveSymptom(freq.first.$1) : null;
-    final maxCount =
-        data.fold<int>(0, (m, e) => e.$2.length > m ? e.$2.length : m);
+    final maxCount = data.fold<int>(
+      0,
+      (m, e) => e.$2.length > m ? e.$2.length : m,
+    );
     final maxY = (maxCount == 0 ? 1 : maxCount + 1).toDouble();
 
     return Container(
@@ -514,10 +653,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            AppColors.bgCard,
-            AppColors.bgCard.withValues(alpha: 0.85),
-          ],
+          colors: [AppColors.bgCard, AppColors.bgCard.withValues(alpha: 0.85)],
         ),
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
@@ -560,7 +696,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     SizedBox(height: 6),
                     Text(
                       '记录症状后这里会显示你的高频困扰',
-                      style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ],
                 ),
@@ -568,24 +707,50 @@ class _InsightsScreenState extends State<InsightsScreen> {
             )
           else ...[
             _entrance(
-              SizedBox(
-              height: 200,
-              child: BarChart(
+              _scrollableBarChart(
                 BarChartData(
                   alignment: BarChartAlignment.spaceEvenly,
                   maxY: maxY,
                   minY: 0,
-                  barTouchData: BarTouchData(enabled: false),
+                  barTouchData: BarTouchData(
+                    enabled: true,
+                    touchTooltipData: BarTouchTooltipData(
+                      tooltipRoundedRadius: 10,
+                      maxContentWidth: 200,
+                      fitInsideHorizontally: true,
+                      fitInsideVertically: true,
+                      getTooltipColor: (_) =>
+                          AppColors.textPrimary.withValues(alpha: 0.92),
+                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                        final (date, symptoms) = data[groupIndex];
+                        final text = symptoms.isEmpty
+                            ? '${date.month}/${date.day} · 无记录'
+                            : '${date.month}/${date.day}\n'
+                                  '${symptoms.map((s) => resolveSymptom(s).$1).join(' · ')}';
+                        return BarTooltipItem(
+                          text,
+                          const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white,
+                            height: 1.4,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                   borderData: FlBorderData(show: false),
                   gridData: FlGridData(show: false),
                   titlesData: FlTitlesData(
                     show: true,
-                    topTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    rightTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    leftTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    topTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    rightTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
                     bottomTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
@@ -617,8 +782,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     final items = <BarChartRodStackItem>[];
                     var cursor = 0.0;
                     for (final s in symptoms) {
-                      items.add(BarChartRodStackItem(
-                          cursor, cursor + 1, resolveSymptom(s).$2));
+                      items.add(
+                        BarChartRodStackItem(
+                          cursor,
+                          cursor + 1,
+                          resolveSymptom(s).$2,
+                        ),
+                      );
                       cursor += 1;
                     }
                     return BarChartGroupData(
@@ -628,8 +798,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
                           toY: symptoms.isEmpty ? 0 : cursor,
                           rodStackItems: items,
                           width: 22,
-                          borderRadius:
-                              BorderRadius.vertical(top: Radius.circular(6)),
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(6),
+                          ),
                           color: symptoms.isEmpty
                               ? Colors.grey.shade200
                               : resolveSymptom(symptoms.first).$2,
@@ -638,8 +809,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     );
                   }).toList(),
                 ),
+                data.length,
               ),
-            ),
             ),
             const SizedBox(height: 14),
             LayoutBuilder(
@@ -668,14 +839,177 @@ class _InsightsScreenState extends State<InsightsScreen> {
               children: [
                 _moodStat('$recordDays', '记录天数'),
                 _moodStat('$symptomTypes', '症状类型'),
-                _moodStat(
-                  topSymptom?.$1 ?? '—',
-                  '最常见',
-                  color: topSymptom?.$2,
-                ),
+                _moodStat(topSymptom?.$1 ?? '—', '最常见', color: topSymptom?.$2),
               ],
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// 症状 × 周期阶段：每个阶段一行水平堆叠条，展示该阶段高频症状占比。
+  Widget _buildSymptomPhaseCard(List<PhaseSymptomStat> stats) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.bgCard, AppColors.bgCard.withValues(alpha: 0.85)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.textPrimary.withValues(alpha: 0.04),
+            blurRadius: 20,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '症状 × 周期阶段',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '按历史记录统计，看看每个阶段更容易出现哪些不适',
+            style: TextStyle(fontSize: 12, color: AppColors.textTertiary),
+          ),
+          const SizedBox(height: 16),
+          if (stats.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.donut_small_outlined,
+                      size: 32,
+                      color: AppColors.textTertiary,
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      '记录症状并经历一个完整周期后展示',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else ...[
+            for (final stat in stats) _buildPhaseRow(stat),
+            const SizedBox(height: 2),
+            const Text(
+              '占比按该阶段有症状的天数计算，仅供参考',
+              style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhaseRow(PhaseSymptomStat stat) {
+    final entries = stat.counts.entries.toList();
+    final top = entries.take(4).toList();
+    final rest = entries.length > 4
+        ? entries.skip(4).fold<int>(0, (sum, e) => sum + e.value)
+        : 0;
+    final total = stat.total;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: stat.phase.color,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                stat.phase.label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${stat.symptomDays} 天有症状',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppColors.textTertiary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              height: 12,
+              child: Row(
+                children: [
+                  for (final e in top)
+                    Expanded(
+                      flex: e.value,
+                      child: Container(color: resolveSymptom(e.key).$2),
+                    ),
+                  if (rest > 0)
+                    Expanded(
+                      flex: rest,
+                      child: Container(
+                        color: AppColors.textTertiary.withValues(alpha: 0.4),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              for (final e in top)
+                Text(
+                  '${resolveSymptom(e.key).$1} '
+                  '${(e.value / total * 100).round()}%',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              if (rest > 0)
+                Text(
+                  '其他 ${(rest / total * 100).round()}%',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -695,10 +1029,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
           Container(
             width: 8,
             height: 8,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 4),
           Flexible(
@@ -734,7 +1065,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final hasData = recordDays > 0;
     final moodTypes = moodFreq.length;
     final topMood = moodFreq.isNotEmpty ? resolveMood(moodFreq.first.$1) : null;
-    final maxCount = data.fold<int>(0, (m, e) => e.$2.length > m ? e.$2.length : m);
+    final maxCount = data.fold<int>(
+      0,
+      (m, e) => e.$2.length > m ? e.$2.length : m,
+    );
     final maxY = (maxCount == 0 ? 1 : maxCount + 1).toDouble();
 
     return Container(
@@ -743,10 +1077,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            AppColors.bgCard,
-            AppColors.bgCard.withValues(alpha: 0.85),
-          ],
+          colors: [AppColors.bgCard, AppColors.bgCard.withValues(alpha: 0.85)],
         ),
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
@@ -789,7 +1120,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     SizedBox(height: 6),
                     Text(
                       '在记一笔里标记心情后展示',
-                      style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ],
                 ),
@@ -797,24 +1131,50 @@ class _InsightsScreenState extends State<InsightsScreen> {
             )
           else ...[
             _entrance(
-              SizedBox(
-              height: 200,
-              child: BarChart(
+              _scrollableBarChart(
                 BarChartData(
                   alignment: BarChartAlignment.spaceEvenly,
                   maxY: maxY,
                   minY: 0,
-                  barTouchData: BarTouchData(enabled: false),
+                  barTouchData: BarTouchData(
+                    enabled: true,
+                    touchTooltipData: BarTouchTooltipData(
+                      tooltipRoundedRadius: 10,
+                      maxContentWidth: 200,
+                      fitInsideHorizontally: true,
+                      fitInsideVertically: true,
+                      getTooltipColor: (_) =>
+                          AppColors.textPrimary.withValues(alpha: 0.92),
+                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                        final (date, moods) = data[groupIndex];
+                        final text = moods.isEmpty
+                            ? '${date.month}/${date.day} · 无记录'
+                            : '${date.month}/${date.day}\n'
+                                  '${moods.map((m) => resolveMood(m).$1).join(' · ')}';
+                        return BarTooltipItem(
+                          text,
+                          const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white,
+                            height: 1.4,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                   borderData: FlBorderData(show: false),
                   gridData: FlGridData(show: false),
                   titlesData: FlTitlesData(
                     show: true,
-                    topTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    rightTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    leftTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    topTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    rightTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
                     bottomTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
@@ -846,8 +1206,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     final items = <BarChartRodStackItem>[];
                     var cursor = 0.0;
                     for (final m in moods) {
-                      items.add(BarChartRodStackItem(
-                          cursor, cursor + 1, resolveMood(m).$2));
+                      items.add(
+                        BarChartRodStackItem(
+                          cursor,
+                          cursor + 1,
+                          resolveMood(m).$2,
+                        ),
+                      );
                       cursor += 1;
                     }
                     return BarChartGroupData(
@@ -857,8 +1222,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
                           toY: moods.isEmpty ? 0 : cursor,
                           rodStackItems: items,
                           width: 22,
-                          borderRadius:
-                              BorderRadius.vertical(top: Radius.circular(6)),
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(6),
+                          ),
                           color: moods.isEmpty
                               ? Colors.grey.shade200
                               : resolveMood(moods.first).$2,
@@ -867,8 +1233,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     );
                   }).toList(),
                 ),
+                data.length,
               ),
-            ),
             ),
             const SizedBox(height: 14),
             LayoutBuilder(
@@ -877,8 +1243,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 final spacing = useTwoCol ? 8.0 : 0.0;
                 final itemWidth =
                     (constraints.maxWidth - spacing) / (useTwoCol ? 2 : 1);
-                final total =
-                    moodFreq.fold<int>(0, (s, e) => s + e.$2);
+                final total = moodFreq.fold<int>(0, (s, e) => s + e.$2);
                 return Wrap(
                   spacing: spacing,
                   runSpacing: 6,
@@ -898,11 +1263,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
               children: [
                 _moodStat('$recordDays', '记录天数'),
                 _moodStat('$moodTypes', '情绪类型'),
-                _moodStat(
-                  topMood?.$1 ?? '—',
-                  '最常见',
-                  color: topMood?.$2,
-                ),
+                _moodStat(topMood?.$1 ?? '—', '最常见', color: topMood?.$2),
               ],
             ),
           ],
@@ -950,10 +1311,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
           Container(
             width: 8,
             height: 8,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 4),
           Flexible(
@@ -988,10 +1346,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            AppColors.bgCard,
-            AppColors.bgCard.withValues(alpha: 0.85),
-          ],
+          colors: [AppColors.bgCard, AppColors.bgCard.withValues(alpha: 0.85)],
         ),
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
@@ -1034,7 +1389,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     SizedBox(height: 6),
                     Text(
                       '在记一笔里记录痛感后展示',
-                      style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ],
                 ),
@@ -1043,11 +1401,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
           else
             _BarList(
               items: data
-                  .map((e) => _BarItem(
-                        label: e.$1.label,
-                        count: e.$2,
-                        color: e.$1.color,
-                      ))
+                  .map(
+                    (e) => _BarItem(
+                      label: e.$1.label,
+                      count: e.$2,
+                      color: e.$1.color,
+                    ),
+                  )
                   .toList(),
             ),
         ],
@@ -1066,10 +1426,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            AppColors.bgCard,
-            AppColors.bgCard.withValues(alpha: 0.85),
-          ],
+          colors: [AppColors.bgCard, AppColors.bgCard.withValues(alpha: 0.85)],
         ),
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
@@ -1097,7 +1454,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
               const Spacer(),
               if (bmi != null)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: bmi.color.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(12),
@@ -1113,7 +1473,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 )
               else
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.bgMuted,
                     borderRadius: BorderRadius.circular(12),
@@ -1141,12 +1504,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
               child: Center(
                 child: Column(
                   children: [
-                    Icon(Icons.monitor_weight_outlined,
-                        size: 32, color: AppColors.textTertiary),
+                    Icon(
+                      Icons.monitor_weight_outlined,
+                      size: 32,
+                      color: AppColors.textTertiary,
+                    ),
                     SizedBox(height: 6),
-                    Text('记录体重后这里会显示趋势曲线',
-                        style: TextStyle(
-                            fontSize: 13, color: AppColors.textSecondary)),
+                    Text(
+                      '记录体重后这里会显示趋势曲线',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1156,8 +1526,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
               children: [
                 _weightStat('最新', '${trend.last.$2.toStringAsFixed(1)} kg'),
                 _weightStat('平均', '${_avg(trend).toStringAsFixed(1)} kg'),
-                _weightStat('区间',
-                    '${_min(trend).toStringAsFixed(0)}–${_max(trend).toStringAsFixed(0)}'),
+                _weightStat(
+                  '区间',
+                  '${_min(trend).floor()}–${_max(trend).ceil()}',
+                ),
               ],
             ),
             const SizedBox(height: 14),
@@ -1165,8 +1537,35 @@ class _InsightsScreenState extends State<InsightsScreen> {
               height: 180,
               child: LineChart(
                 LineChartData(
+                  // 显式 X 范围：仅一个体重点时也能居中并可点按出提示。
+                  minX: 0,
+                  maxX: (trend.length + 1).toDouble(),
                   minY: _min(trend) - 1,
                   maxY: _max(trend) + 1,
+                  lineTouchData: LineTouchData(
+                    enabled: true,
+                    touchTooltipData: LineTouchTooltipData(
+                      tooltipRoundedRadius: 10,
+                      getTooltipColor: (_) =>
+                          AppColors.textPrimary.withValues(alpha: 0.92),
+                      getTooltipItems: (spots) {
+                        return spots.map((spot) {
+                          final idx = (spot.x - 1).round();
+                          if (idx < 0 || idx >= trend.length) return null;
+                          final d = trend[idx].$1;
+                          return LineTooltipItem(
+                            '${d.month}/${d.day}\n'
+                            '${spot.y.toStringAsFixed(1)} kg',
+                            const TextStyle(
+                              fontSize: 11,
+                              color: Colors.white,
+                              height: 1.4,
+                            ),
+                          );
+                        }).toList();
+                      },
+                    ),
+                  ),
                   rangeAnnotations: RangeAnnotations(
                     verticalRangeAnnotations: _periodBands(svc, trend),
                   ),
@@ -1174,10 +1573,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     show: true,
                     drawVerticalLine: false,
                     horizontalInterval: 2,
-                    getDrawingHorizontalLine: (_) => FlLine(
-                      color: AppColors.borderSubtle,
-                      strokeWidth: 1,
-                    ),
+                    getDrawingHorizontalLine: (_) =>
+                        FlLine(color: AppColors.borderSubtle, strokeWidth: 1),
                   ),
                   titlesData: FlTitlesData(
                     leftTitles: AxisTitles(
@@ -1216,10 +1613,12 @@ class _InsightsScreenState extends State<InsightsScreen> {
                         },
                       ),
                     ),
-                    rightTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    topTitles:
-                        AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    topTitles: AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
                   ),
                   borderData: FlBorderData(show: false),
                   lineBarsData: [
@@ -1227,8 +1626,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       spots: trend
                           .asMap()
                           .entries
-                          .map((e) =>
-                              FlSpot((e.key + 1).toDouble(), e.value.$2))
+                          .map(
+                            (e) => FlSpot((e.key + 1).toDouble(), e.value.$2),
+                          )
                           .toList(),
                       isCurved: true,
                       color: AppColors.rosePrimary,
@@ -1238,11 +1638,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
                         show: true,
                         getDotPainter: (spot, percent, barData, index) =>
                             FlDotCirclePainter(
-                          radius: 4,
-                          color: Colors.white,
-                          strokeWidth: 2,
-                          strokeColor: AppColors.rosePrimary,
-                        ),
+                              radius: 4,
+                              color: Colors.white,
+                              strokeWidth: 2,
+                              strokeColor: AppColors.rosePrimary,
+                            ),
                       ),
                       belowBarData: BarAreaData(
                         show: true,
@@ -1273,54 +1673,68 @@ class _InsightsScreenState extends State<InsightsScreen> {
         children: [
           Row(
             children: [
-              Icon(Icons.notification_important_outlined,
-                  color: AppColors.amber, size: 20),
+              Icon(
+                Icons.notification_important_outlined,
+                color: AppColors.amber,
+                size: 20,
+              ),
               const SizedBox(width: 8),
-              const Text('周期异常提醒',
-                  style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary)),
+              const Text(
+                '周期异常提醒',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
-          ...anomalies.map((a) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      a.serious ? Icons.error_outline : Icons.info_outline,
-                      color: a.serious
-                          ? AppColors.rosePrimary
-                          : AppColors.amber,
-                      size: 18,
+          ...anomalies.map(
+            (a) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    a.serious ? Icons.error_outline : Icons.info_outline,
+                    color: a.serious ? AppColors.rosePrimary : AppColors.amber,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          a.title,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          a.detail,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(a.title,
-                              style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textPrimary)),
-                          const SizedBox(height: 2),
-                          Text(a.detail,
-                              style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                  height: 1.3)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              )),
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 2),
-          const Text('仅供参考，不能替代医生诊断。如有不适请及时就医。',
-              style: TextStyle(fontSize: 11, color: AppColors.textTertiary)),
+          const Text(
+            '仅供参考，不能替代医生诊断。如有不适请及时就医。',
+            style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+          ),
         ],
       ),
     );
@@ -1331,15 +1745,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: const TextStyle(
-                  fontSize: 11, color: AppColors.textTertiary)),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11, color: AppColors.textTertiary),
+          ),
           const SizedBox(height: 2),
-          Text(value,
-              style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary)),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
         ],
       ),
     );
@@ -1368,11 +1786,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
         }
       }
       if (xs != null && xe != null && xe >= xs) {
-        bands.add(VerticalRangeAnnotation(
-          x1: xs.toDouble(),
-          x2: xe.toDouble(),
-          color: AppColors.rosePrimary.withValues(alpha: 0.10),
-        ));
+        bands.add(
+          VerticalRangeAnnotation(
+            x1: xs.toDouble(),
+            x2: xe.toDouble(),
+            color: AppColors.rosePrimary.withValues(alpha: 0.10),
+          ),
+        );
       }
     }
     return bands;

@@ -18,6 +18,9 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _index = 0;
 
+  /// 已访问过的 Tab；配合 IndexedStack 保留页面状态，同时避免启动时构建全部页面。
+  final Set<int> _visited = {0};
+
   final _screens = const [
     HomeScreen(),
     CalendarScreen(),
@@ -62,10 +65,19 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: _screens[_index],
+      body: IndexedStack(
+        index: _index,
+        children: List.generate(
+          _screens.length,
+          (i) => _visited.contains(i) ? _screens[i] : const SizedBox.shrink(),
+        ),
+      ),
       bottomNavigationBar: BottomNav(
         currentIndex: _index,
-        onTap: (i) => setState(() => _index = i),
+        onTap: (i) => setState(() {
+          _index = i;
+          _visited.add(i);
+        }),
       ),
     );
   }

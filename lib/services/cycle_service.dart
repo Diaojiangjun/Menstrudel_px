@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import '../models/cycle_models.dart';
+import '../services/auth_service.dart';
+import '../services/hive_key_store.dart';
 import '../services/storage_service.dart';
 import '../services/notification_service.dart';
 import '../utils/constants.dart';
 import '../utils/period_predictor.dart';
 import '../utils/cycle_phase_predictor.dart';
-import '../services/widget_controller.dart';
-import '../data/phase_care_data.dart';
+import '../utils/insight_aggregator.dart';
 
 /// 周期数据编排层（单例 ChangeNotifier）。
 ///
@@ -20,6 +21,7 @@ class CycleService extends ChangeNotifier {
   final StorageService _storage = StorageService();
 
   List<DailyLog> _logs = [];
+  Map<String, DailyLog> _logsByDay = {};
   List<Period> _periods = [];
   PeriodPredictionResult? _prediction;
   PredictedCycle? _predictedCycle;
@@ -51,17 +53,18 @@ class CycleService extends ChangeNotifier {
   Future<void> init() async {
     await _storage.init();
     await NotificationService.instance.init();
-    await NotificationService.instance.requestPermission();
     await refresh();
   }
 
   /// 重新计算所有派生数据。
   Future<void> refresh() async {
     _logs = _storage.getAllLogs();
+    _logsByDay = {
+      for (final log in _logs) _dayKey(log.date).toIso8601String(): log,
+    };
     _derivePeriods();
     _computePredictions();
     await _scheduleNotifications();
-    await _updateWidget();
     _isLoading = false;
     notifyListeners();
   }
@@ -152,10 +155,11 @@ class CycleService extends ChangeNotifier {
     _periods = [];
     if (flowing.isEmpty) return;
 
-    DateTime runStart = flowing.first.date;
-    DateTime prev = flowing.first.date;
+    DateTime runStart = _dayKey(flowing.first.date);
+    DateTime prev = runStart;
     for (int i = 1; i < flowing.length; i++) {
-      final cur = flowing[i].date;
+      // 统一截断到当天零点再比较，避免记录时分秒导致跨天间隔被 inDays 截断。
+      final cur = _dayKey(flowing[i].date);
       if (cur.difference(prev).inDays > 1) {
         _periods.add(Period.fromDays(runStart, prev));
         runStart = cur;
@@ -167,8 +171,9 @@ class CycleService extends ChangeNotifier {
 
   void _computePredictions() {
     final recent = _periods
-        .where((p) =>
-            p.startDate.isAfter(today.subtract(const Duration(days: 365))))
+        .where(
+          (p) => p.startDate.isAfter(today.subtract(const Duration(days: 365))),
+        )
         .toList();
 
     _prediction = PeriodPredictor.estimateNextPeriod(recent, DateTime.now());
@@ -179,9 +184,11 @@ class CycleService extends ChangeNotifier {
       final settings = _storage.getSettings();
       // 已有 2+ 轮真实经期：用统计出的平均值；只记录一轮时：用用户在引导页/设置里填写的默认值，
       // 让日历在首次记录后就能显示预测阶段标记（首页倒计时仍诚实提示数据不足）。
-      final cycleLength = _prediction?.averageCycleLength ??
+      final cycleLength =
+          _prediction?.averageCycleLength ??
           settings.defaultCycleLength.clamp(21, 60);
-      final periodDuration = _prediction?.averagePeriodDuration ??
+      final periodDuration =
+          _prediction?.averagePeriodDuration ??
           settings.defaultPeriodLength.clamp(2, 10);
 
       _predictedCycle = CyclePhasePredictor.predictCycle(
@@ -195,11 +202,7 @@ class CycleService extends ChangeNotifier {
   }
 
   DailyLog? getLog(DateTime date) {
-    final key = DateTime(date.year, date.month, date.day);
-    for (final l in _logs) {
-      if (DateTime(l.date.year, l.date.month, l.date.day) == key) return l;
-    }
-    return null;
+    return _logsByDay[_dayKey(date).toIso8601String()];
   }
 
   Future<void> saveLog(DailyLog log) async {
@@ -212,65 +215,46 @@ class CycleService extends ChangeNotifier {
     await refresh();
   }
 
-  /// 批量导入日志（来自本地 CSV 备份），写入后只刷新一次。
+  /// 批量导入日志（来自本地 CSV / JSON 备份），写入后只刷新一次。
   Future<int> importLogs(List<DailyLog> logs) async {
-    for (final l in logs) {
-      await _storage.saveLog(l);
-    }
+    await _storage.saveLogs(logs);
     await refresh();
     return logs.length;
   }
 
-  /// 把当前周期数据推送到桌面小组件（环形容积 + 天数 + 今日关怀小贴士）。
-  Future<void> _updateWidget() async {
-    final settings = _storage.getSettings();
-    final phase = currentPhase;
-    final tip = phase == CyclePhase.unknown ? '' : careFor(phase).highlight;
+  /// 恢复备份：先批量写日志，再保存设置，最后统一刷新。
+  Future<void> restoreBackup(
+    CycleSettings settings,
+    List<DailyLog> logs,
+  ) async {
+    // PIN 属于本机安全设置，不随备份恢复。
+    final current = _storage.getSettings();
+    settings
+      ..pinConfigured = current.pinConfigured
+      ..pinCode = current.pinCode
+      ..pinSalt = current.pinSalt
+      ..pinHash = current.pinHash
+      ..pinVersion = current.pinVersion
+      ..pinFailedAttempts = current.pinFailedAttempts
+      ..pinLockedUntilEpochMs = current.pinLockedUntilEpochMs;
 
-    // 1. 正在经期：显示「第 X 天 / 经期中」，环表示经期进度。
-    if (isPeriodOngoing) {
-      final day = cycleDay;
-      final periodLength =
-          _prediction?.averagePeriodDuration ??
-          settings.defaultPeriodLength.clamp(2, 10);
-      await WidgetController.instance.update(
-        currentValue: day,
-        maxValue: periodLength,
-        largeText: '$day',
-        smallText: '经期中',
-        predictionDate: '第 $day 天',
-        tip: tip,
-      );
-      return;
+    await _storage.saveLogs(logs);
+    await _storage.saveSettings(settings);
+    await refresh();
+  }
+
+  /// 清空全部本地数据：取消通知、清空 Hive 并刷新派生状态。
+  Future<void> clearAllData() async {
+    await NotificationService.instance.cancelAll();
+    // 清空数据后不再需要 PIN 保护：先把 DEK 改回设备密钥包装，再删除凭据。
+    try {
+      await HiveKeyStore.instance.wrapWithDevice();
+    } catch (e) {
+      debugPrint('Hive 密钥切换为设备密钥失败: $e');
     }
-
-    // 2. 有预测：显示距离下次经期的倒计时。
-    if (_prediction != null) {
-      final est = _prediction!.estimatedStartDate;
-      final cycleLength = _prediction!.averageCycleLength.clamp(21, 60);
-      final daysUntil = _prediction!.daysUntilDue;
-      if (daysUntil > 0) {
-        await WidgetController.instance.update(
-          currentValue: daysUntil,
-          maxValue: cycleLength,
-          largeText: '$daysUntil',
-          smallText: '天后',
-          predictionDate: '预计 ${est.month}月${est.day}日',
-          tip: tip,
-        );
-        return;
-      }
-    }
-
-    // 3. 默认占位：尚未有足够记录做预测。
-    await WidgetController.instance.update(
-      currentValue: 0,
-      maxValue: settings.defaultCycleLength.clamp(21, 60),
-      largeText: '—',
-      smallText: '天',
-      predictionDate: '记录后显示预测',
-      tip: tip,
-    );
+    await AuthService().clearCredentials();
+    await _storage.clearAll();
+    await refresh();
   }
 
   /// 当前所处的周期阶段。
@@ -308,6 +292,22 @@ class CycleService extends ChangeNotifier {
       }
     }
     return out;
+  }
+
+  /// 周期对比数据：每个已结束周期的首日与长度，供柱状图展示。
+  List<CycleComparison> cycleComparisons() => buildCycleComparisons(_periods);
+
+  /// 症状 × 周期阶段统计：按实际历史周期推导阶段，给出各阶段高频症状。
+  List<PhaseSymptomStat> symptomPhaseStats() {
+    final settings = _storage.getSettings();
+    return buildSymptomPhaseStats(
+      periods: _periods,
+      logs: _analyticsLogs,
+      fallbackCycleLength:
+          _prediction?.averageCycleLength ?? settings.defaultCycleLength,
+      fallbackPeriodLength:
+          _prediction?.averagePeriodDuration ?? settings.defaultPeriodLength,
+    );
   }
 
   /// 各症状出现的天数（按天数降序）。同一天内重复勾选同一症状只计 1 天。
@@ -354,8 +354,11 @@ class CycleService extends ChangeNotifier {
     }
     final result = <(DateTime, List<String>)>[];
     for (var i = days - 1; i >= 0; i--) {
-      final day = DateTime(today.year, today.month, today.day)
-          .subtract(Duration(days: i));
+      final day = DateTime(
+        today.year,
+        today.month,
+        today.day,
+      ).subtract(Duration(days: i));
       final moods = List<String>.from(buckets[day] ?? const <String>[])
         ..sort((a, b) => resolveMood(a).$1.compareTo(resolveMood(b).$1));
       result.add((day, moods));
@@ -378,8 +381,11 @@ class CycleService extends ChangeNotifier {
     }
     final result = <(DateTime, List<String>)>[];
     for (var i = days - 1; i >= 0; i--) {
-      final day = DateTime(today.year, today.month, today.day)
-          .subtract(Duration(days: i));
+      final day = DateTime(
+        today.year,
+        today.month,
+        today.day,
+      ).subtract(Duration(days: i));
       final symptoms = List<String>.from(buckets[day] ?? const <String>[])
         ..sort((a, b) => resolveSymptom(a).$1.compareTo(resolveSymptom(b).$1));
       result.add((day, symptoms));
@@ -407,10 +413,12 @@ class CycleService extends ChangeNotifier {
     final sorted = List<DailyLog>.from(_analyticsLogs)
       ..sort((a, b) => a.date.compareTo(b.date));
     return sorted
-        .where((l) =>
-            l.weight != null && (from == null || !l.date.isBefore(from)))
-        .map((l) =>
-            (DateTime(l.date.year, l.date.month, l.date.day), l.weight!))
+        .where(
+          (l) => l.weight != null && (from == null || !l.date.isBefore(from)),
+        )
+        .map(
+          (l) => (DateTime(l.date.year, l.date.month, l.date.day), l.weight!),
+        )
         .toList();
   }
 
@@ -429,42 +437,50 @@ class CycleService extends ChangeNotifier {
 
     if (_cycleStats != null) {
       if (_cycleStats!.shortestCycleLength < 21) {
-        out.add(CycleAnomaly(
-          id: 'cycle-short',
-          title: '周期偏短',
-          detail:
-              '最短周期 ${_cycleStats!.shortestCycleLength} 天（正常 21–35 天），建议留意压力、作息与营养。',
-          serious: _cycleStats!.shortestCycleLength < 18,
-        ));
+        out.add(
+          CycleAnomaly(
+            id: 'cycle-short',
+            title: '周期偏短',
+            detail:
+                '最短周期 ${_cycleStats!.shortestCycleLength} 天（正常 21–35 天），建议留意压力、作息与营养。',
+            serious: _cycleStats!.shortestCycleLength < 18,
+          ),
+        );
       }
       if (_cycleStats!.longestCycleLength > 35) {
-        out.add(CycleAnomaly(
-          id: 'cycle-long',
-          title: '周期偏长',
-          detail:
-              '最长周期 ${_cycleStats!.longestCycleLength} 天（正常 21–35 天），如伴随闭经建议就医评估。',
-          serious: _cycleStats!.longestCycleLength > 45,
-        ));
+        out.add(
+          CycleAnomaly(
+            id: 'cycle-long',
+            title: '周期偏长',
+            detail:
+                '最长周期 ${_cycleStats!.longestCycleLength} 天（正常 21–35 天），如伴随闭经建议就医评估。',
+            serious: _cycleStats!.longestCycleLength > 45,
+          ),
+        );
       }
     }
 
     if (_periodStats != null) {
       if (_periodStats!.longestLength > 8) {
-        out.add(CycleAnomaly(
-          id: 'period-long',
-          title: '经期偏长',
-          detail:
-              '最长一次经期 ${_periodStats!.longestLength} 天（通常 2–8 天），持续出血偏久建议记录并咨询医生。',
-          serious: _periodStats!.longestLength > 10,
-        ));
+        out.add(
+          CycleAnomaly(
+            id: 'period-long',
+            title: '经期偏长',
+            detail:
+                '最长一次经期 ${_periodStats!.longestLength} 天（通常 2–8 天），持续出血偏久建议记录并咨询医生。',
+            serious: _periodStats!.longestLength > 10,
+          ),
+        );
       }
       if (_periodStats!.shortestLength < 2) {
-        out.add(CycleAnomaly(
-          id: 'period-short',
-          title: '经期偏短',
-          detail:
-              '最短一次经期仅 ${_periodStats!.shortestLength} 天，点滴出血也可能是排卵期出血，注意观察。',
-        ));
+        out.add(
+          CycleAnomaly(
+            id: 'period-short',
+            title: '经期偏短',
+            detail:
+                '最短一次经期仅 ${_periodStats!.shortestLength} 天，点滴出血也可能是排卵期出血，注意观察。',
+          ),
+        );
       }
     }
 
@@ -477,13 +493,15 @@ class CycleService extends ChangeNotifier {
             l.flow == FlowRate.heavy;
       }).length;
       if (heavy >= 4) {
-        out.add(CycleAnomaly(
-          id: 'heavy-${p.startDate.toIso8601String().split('T').first}',
-          title: '出血偏多',
-          detail:
-              '${p.startDate.month}月${p.startDate.day}日 那次经期有 $heavy 天记录为「量多」，如影响生活建议就医。',
-          serious: heavy >= 6,
-        ));
+        out.add(
+          CycleAnomaly(
+            id: 'heavy-${p.startDate.toIso8601String().split('T').first}',
+            title: '出血偏多',
+            detail:
+                '${p.startDate.month}月${p.startDate.day}日 那次经期有 $heavy 天记录为「量多」，如影响生活建议就医。',
+            serious: heavy >= 6,
+          ),
+        );
         break;
       }
     }

@@ -6,11 +6,7 @@ class CycleRing extends StatelessWidget {
   final int cycleDay;
   final int cycleLength;
 
-  const CycleRing({
-    super.key,
-    required this.cycleDay,
-    this.cycleLength = 28,
-  });
+  const CycleRing({super.key, required this.cycleDay, this.cycleLength = 28});
 
   @override
   Widget build(BuildContext context) {
@@ -43,10 +39,7 @@ class CycleRing extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 _predictionText,
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: Color(0xFF8A7F8C),
-                ),
+                style: const TextStyle(fontSize: 11, color: Color(0xFF8A7F8C)),
               ),
             ],
           ),
@@ -119,7 +112,9 @@ class _CycleRingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _CycleRingPainter oldDelegate) =>
+      oldDelegate.cycleLength != cycleLength ||
+      oldDelegate.trackWidth != trackWidth;
 }
 
 class _PhaseRange {

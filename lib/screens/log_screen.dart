@@ -28,6 +28,12 @@ class _LogScreenState extends State<LogScreen>
   final _noteController = TextEditingController();
   final _weightController = TextEditingController();
 
+  /// 保存中：防止快速双击造成重复写入与重复 pop。
+  bool _saving = false;
+
+  /// 当前日期是否已有记录，用于显示删除入口。
+  bool _hasExisting = false;
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +62,7 @@ class _LogScreenState extends State<LogScreen>
       _painLevel = s.lastPainLevel ?? PainLevel.none;
       return;
     }
+    _hasExisting = true;
     _flow = log.flow;
     _painLevel = log.painLevel;
     _moods.addAll(log.moods);
@@ -65,25 +72,59 @@ class _LogScreenState extends State<LogScreen>
     setState(() {});
   }
 
-  Future<void> _save() async {
-    final weightText = _weightController.text.trim();
-    final weight = double.tryParse(weightText);
-    final log = DailyLog(
-      date: _date,
-      flow: _flow,
-      painLevel: _painLevel,
-      moods: _moods,
-      symptoms: _symptoms,
-      weight: weight,
-      note: _noteController.text.isEmpty ? null : _noteController.text,
+  Future<void> _deleteLog() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这一天的记录'),
+        content: const Text('删除后无法恢复，确定继续？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.roseDeep),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
     );
-    await CycleService.instance.saveLog(log);
-    // 记住本次流量 / 痛感，作为下次快捷记录的默认值
-    final s = _storage.getSettings();
-    s.lastFlowRate = _flow;
-    s.lastPainLevel = _painLevel;
-    await _storage.saveSettings(s);
+    if (confirmed != true || !mounted) return;
+    await CycleService.instance.deleteLog(_date);
     if (mounted) Navigator.pop(context, true);
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final weightText = _weightController.text.trim();
+      final weight = double.tryParse(weightText);
+      final log = DailyLog(
+        date: _date,
+        flow: _flow,
+        painLevel: _painLevel,
+        moods: _moods,
+        symptoms: _symptoms,
+        weight: weight,
+        note: _noteController.text.isEmpty ? null : _noteController.text,
+      );
+      await CycleService.instance.saveLog(log);
+      // 记住本次流量 / 痛感，作为下次快捷记录的默认值
+      final s = _storage.getSettings();
+      s.lastFlowRate = _flow;
+      s.lastPainLevel = _painLevel;
+      await _storage.saveSettings(s);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('保存失败，请重试')));
+    }
   }
 
   @override
@@ -98,6 +139,17 @@ class _LogScreenState extends State<LogScreen>
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(DateFormat('M月d日 EEEE', 'zh_CN').format(_date)),
+        actions: [
+          if (_hasExisting)
+            IconButton(
+              tooltip: '删除记录',
+              icon: const Icon(
+                Icons.delete_outline,
+                color: AppColors.textSecondary,
+              ),
+              onPressed: _deleteLog,
+            ),
+        ],
         bottom: TabBar(
           controller: _tabController,
           indicator: BoxDecoration(
@@ -107,8 +159,10 @@ class _LogScreenState extends State<LogScreen>
           indicatorSize: TabBarIndicatorSize.tab,
           labelColor: Colors.white,
           unselectedLabelColor: AppColors.textSecondary,
-          labelStyle:
-              const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+          labelStyle: const TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: 12,
+          ),
           dividerColor: Colors.transparent,
           tabs: const [
             Tab(icon: Icon(Icons.water_drop_outlined), text: '经期'),
@@ -119,44 +173,60 @@ class _LogScreenState extends State<LogScreen>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
+      body: Column(
         children: [
-          _buildPeriodTab(),
-          _buildFlowTab(),
-          _buildPainTab(),
-          _buildMoodTab(),
-          _buildSymptomTab(),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.rosePrimary.withValues(alpha: 0.25),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
-                  spreadRadius: -4,
-                ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildPeriodTab(),
+                _buildFlowTab(),
+                _buildPainTab(),
+                _buildMoodTab(),
+                _buildSymptomTab(),
               ],
             ),
-            child: FilledButton(
-              onPressed: _save,
-              child: const Text('保存'),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.rosePrimary.withValues(alpha: 0.25),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                      spreadRadius: -4,
+                    ),
+                  ],
+                ),
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('保存'),
+                ),
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 
   Widget _buildPeriodTab() {
     final isOn = _flow != FlowRate.none;
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -179,7 +249,7 @@ class _LogScreenState extends State<LogScreen>
   }
 
   Widget _buildFlowTab() {
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,7 +326,7 @@ class _LogScreenState extends State<LogScreen>
   }
 
   Widget _buildPainTab() {
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -296,7 +366,9 @@ class _LogScreenState extends State<LogScreen>
                       Icon(
                         p.icon,
                         size: 20,
-                        color: selected ? Colors.white : AppColors.textSecondary,
+                        color: selected
+                            ? Colors.white
+                            : AppColors.textSecondary,
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -304,7 +376,9 @@ class _LogScreenState extends State<LogScreen>
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w500,
-                          color: selected ? Colors.white : AppColors.textPrimary,
+                          color: selected
+                              ? Colors.white
+                              : AppColors.textPrimary,
                         ),
                       ),
                     ],
@@ -323,7 +397,7 @@ class _LogScreenState extends State<LogScreen>
       ...Mood.values.map((m) => m.label),
       ..._storage.getSettings().customMoods,
     ];
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -334,17 +408,19 @@ class _LogScreenState extends State<LogScreen>
             spacing: 10,
             runSpacing: 10,
             children: [
-              ...options.map((label) => _tagChip(
-                    label,
-                    selected: _moods.contains(label),
-                    onTap: () => setState(() {
-                      if (_moods.contains(label)) {
-                        _moods.remove(label);
-                      } else {
-                        _moods.add(label);
-                      }
-                    }),
-                  )),
+              ...options.map(
+                (label) => _tagChip(
+                  label,
+                  selected: _moods.contains(label),
+                  onTap: () => setState(() {
+                    if (_moods.contains(label)) {
+                      _moods.remove(label);
+                    } else {
+                      _moods.add(label);
+                    }
+                  }),
+                ),
+              ),
               _addCustomChip('情绪', (text) {
                 final s = _storage.getSettings();
                 final list = List<String>.from(s.customMoods);
@@ -376,17 +452,19 @@ class _LogScreenState extends State<LogScreen>
             spacing: 10,
             runSpacing: 10,
             children: [
-              ...options.map((label) => _tagChip(
-                    label,
-                    selected: _symptoms.contains(label),
-                    onTap: () => setState(() {
-                      if (_symptoms.contains(label)) {
-                        _symptoms.remove(label);
-                      } else {
-                        _symptoms.add(label);
-                      }
-                    }),
-                  )),
+              ...options.map(
+                (label) => _tagChip(
+                  label,
+                  selected: _symptoms.contains(label),
+                  onTap: () => setState(() {
+                    if (_symptoms.contains(label)) {
+                      _symptoms.remove(label);
+                    } else {
+                      _symptoms.add(label);
+                    }
+                  }),
+                ),
+              ),
               _addCustomChip('症状', (text) {
                 final s = _storage.getSettings();
                 final list = List<String>.from(s.customSymptoms);
@@ -403,7 +481,9 @@ class _LogScreenState extends State<LogScreen>
           TextField(
             controller: _weightController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,1}'))],
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,1}')),
+            ],
             decoration: InputDecoration(
               hintText: '例如 52.5',
               suffixText: 'kg',
@@ -421,7 +501,11 @@ class _LogScreenState extends State<LogScreen>
   }
 
   /// 通用标签 chip（情绪/症状共用），选中态用主色。
-  Widget _tagChip(String label, {required bool selected, required VoidCallback onTap}) {
+  Widget _tagChip(
+    String label, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
     return FilterChip(
       label: Text(label),
       selected: selected,
@@ -445,8 +529,10 @@ class _LogScreenState extends State<LogScreen>
   /// 「＋ 自定义」虚线 chip：弹窗输入并回调写入设置。
   Widget _addCustomChip(String kind, ValueChanged<String> onAdd) {
     return ActionChip(
-      label: Text('＋ 自定义$kind',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+      label: Text(
+        '＋ 自定义$kind',
+        style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+      ),
       onPressed: () async {
         final ctrl = TextEditingController();
         final text = await showDialog<String>(
@@ -491,13 +577,13 @@ class _LogScreenState extends State<LogScreen>
   }
 
   Widget _sectionTitle(String text) => Text(
-        text,
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textPrimary,
-        ),
-      );
+    text,
+    style: const TextStyle(
+      fontSize: 16,
+      fontWeight: FontWeight.w600,
+      color: AppColors.textPrimary,
+    ),
+  );
 
   Widget _toggleCard({
     required String label,
@@ -525,12 +611,14 @@ class _LogScreenState extends State<LogScreen>
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(label,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: value ? AppColors.rosePrimary : AppColors.textPrimary,
-                )),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: value ? AppColors.rosePrimary : AppColors.textPrimary,
+              ),
+            ),
           ),
           Switch(
             value: value,

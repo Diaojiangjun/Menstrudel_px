@@ -52,7 +52,8 @@ class HomeScreen extends StatelessWidget {
                       child: GestureDetector(
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
-                              builder: (_) => const InsightsScreen()),
+                            builder: (_) => const InsightsScreen(),
+                          ),
                         ),
                         child: Container(
                           padding: const EdgeInsets.all(16),
@@ -60,36 +61,46 @@ class HomeScreen extends StatelessWidget {
                             color: AppColors.amber.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(18),
                             border: Border.all(
-                                color: AppColors.amber.withValues(alpha: 0.45)),
+                              color: AppColors.amber.withValues(alpha: 0.45),
+                            ),
                           ),
                           child: Row(
                             children: [
-                              Icon(Icons.notification_important_outlined,
-                                  color: AppColors.amber, size: 22),
+                              Icon(
+                                Icons.notification_important_outlined,
+                                color: AppColors.amber,
+                                size: 22,
+                              ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text('周期异常提醒',
-                                        style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.textPrimary)),
+                                    const Text(
+                                      '周期异常提醒',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
                                     const SizedBox(height: 2),
                                     Text(
                                       anomalies.length == 1
                                           ? anomalies.first.title
                                           : '${anomalies.length} 项需要留意，点此查看',
                                       style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.textSecondary),
+                                        fontSize: 12,
+                                        color: AppColors.textSecondary,
+                                      ),
                                     ),
                                   ],
                                 ),
                               ),
-                              const Icon(Icons.chevron_right,
-                                  color: AppColors.textTertiary),
+                              const Icon(
+                                Icons.chevron_right,
+                                color: AppColors.textTertiary,
+                              ),
                             ],
                           ),
                         ),
@@ -114,27 +125,33 @@ class HomeScreen extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '$_greeting，$_displayName',
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textSecondary,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$_greeting，$_displayName',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.textSecondary,
+                ),
               ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              DateFormat('M月d日 EEEE', 'zh_CN').format(DateTime.now()),
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
+              const SizedBox(height: 3),
+              Text(
+                DateFormat('M月d日 EEEE', 'zh_CN').format(DateTime.now()),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         Container(
           width: 44,
@@ -158,8 +175,8 @@ class HomeScreen extends StatelessWidget {
     final subtitle = prediction == null
         ? '记录两次经期后可预测'
         : (prediction.daysUntilDue >= 0
-            ? '预计 ${prediction.daysUntilDue} 天后下次经期'
-            : '经期已延迟 ${-prediction.daysUntilDue} 天');
+              ? '预计 ${prediction.daysUntilDue} 天后下次经期'
+              : '经期已延迟 ${-prediction.daysUntilDue} 天');
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -168,13 +185,13 @@ class HomeScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: AppColors.rosePrimary.withValues(alpha:0.08),
+            color: AppColors.rosePrimary.withValues(alpha: 0.08),
             blurRadius: 28,
             offset: const Offset(0, 8),
             spreadRadius: -6,
           ),
           BoxShadow(
-            color: AppColors.textPrimary.withValues(alpha:0.03),
+            color: AppColors.textPrimary.withValues(alpha: 0.03),
             blurRadius: 6,
             offset: const Offset(0, 2),
             spreadRadius: -2,
@@ -231,36 +248,62 @@ class HomeScreen extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: items
-          .map((e) => Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: e.color,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
+          .map(
+            (e) => Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: e.color,
+                    borderRadius: BorderRadius.circular(4),
                   ),
-                  const SizedBox(width: 5),
-                  Text(e.label,
-                      style: const TextStyle(
-                          fontSize: 11, color: AppColors.textSecondary)),
-                ],
-              ))
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  e.label,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          )
           .toList(),
     );
   }
 
   Widget _buildQuickLogGrid(BuildContext context) {
     final items = [
-      _QuickLogItem('记经期', Icons.water_drop_outlined, AppColors.roseSoft,
-          AppColors.rosePrimary, 0),
-      _QuickLogItem('记流量', Icons.opacity_outlined, const Color(0xFFFFF5F2),
-          const Color(0xFF6A7FB5), 1),
-      _QuickLogItem('记痛感', Icons.healing_outlined, const Color(0xFFFDF8F2),
-          const Color(0xFFA67860), 2),
-      _QuickLogItem('记情绪', Icons.emoji_emotions_outlined,
-          const Color(0xFFF5F1F8), const Color(0xFF8B6FB5), 3),
+      _QuickLogItem(
+        '记经期',
+        Icons.water_drop_outlined,
+        AppColors.roseSoft,
+        AppColors.rosePrimary,
+        0,
+      ),
+      _QuickLogItem(
+        '记流量',
+        Icons.opacity_outlined,
+        const Color(0xFFFFF5F2),
+        const Color(0xFF6A7FB5),
+        1,
+      ),
+      _QuickLogItem(
+        '记痛感',
+        Icons.healing_outlined,
+        const Color(0xFFFDF8F2),
+        const Color(0xFFA67860),
+        2,
+      ),
+      _QuickLogItem(
+        '记情绪',
+        Icons.emoji_emotions_outlined,
+        const Color(0xFFF5F1F8),
+        const Color(0xFF8B6FB5),
+        3,
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,16 +342,21 @@ class HomeScreen extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: e.bg,
                           shape: BoxShape.circle,
-                          border: Border.all(color: e.bg.withValues(alpha: 0.6)),
+                          border: Border.all(
+                            color: e.bg.withValues(alpha: 0.6),
+                          ),
                         ),
                         child: Icon(e.icon, color: e.fg, size: 26),
                       ),
                       const SizedBox(height: 6),
-                      Text(e.label,
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.textPrimary)),
+                      Text(
+                        e.label,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -337,16 +385,17 @@ class HomeScreen extends StatelessWidget {
             ),
             Text(
               DateFormat('M月d日', 'zh_CN').format(DateTime.now()),
-              style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+              ),
             ),
           ],
         ),
         const SizedBox(height: 13),
         GestureDetector(
           onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => LogScreen(date: DateTime.now()),
-            ),
+            MaterialPageRoute(builder: (_) => LogScreen(date: DateTime.now())),
           ),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),

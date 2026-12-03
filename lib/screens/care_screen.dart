@@ -23,7 +23,8 @@ class CareScreen extends StatelessWidget {
         final phase = svc.currentPhase;
         final care = careFor(phase);
         final predictedCycle = svc.predictedCycle;
-        final daysLeft = predictedCycle?.getDaysLeft(DateTime.now(), phase) ?? 0;
+        final daysLeft =
+            predictedCycle?.getDaysLeft(DateTime.now(), phase) ?? 0;
         final today = svc.today;
         final todayMyth = myths[todaysMythIndex(today)];
         final fieldOf = <String, String>{
@@ -247,7 +248,10 @@ class CareScreen extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.amber.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(100),
@@ -284,9 +288,7 @@ class CareScreen extends StatelessWidget {
             width: double.infinity,
             child: FilledButton.tonal(
               onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => MythDetailScreen(myth: myth),
-                ),
+                MaterialPageRoute(builder: (_) => MythDetailScreen(myth: myth)),
               ),
               child: const Text('看真相'),
             ),
@@ -298,30 +300,52 @@ class CareScreen extends StatelessWidget {
 
   Widget _entryTiles(BuildContext context) {
     final items = [
-      _Entry('月经去谣', '破除常见误区', Icons.lightbulb_outline_rounded,
-          AppColors.amber, () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const MythListScreen()),
-        );
-      }),
-      _Entry('饮食建议', '当前阶段怎么吃', Icons.restaurant_outlined,
-          const Color(0xFF5B9A8B), () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const DietScreen()),
-        );
-      }),
-      _Entry('女生注意', '卫生、休息与就医', Icons.favorite_outline,
-          AppColors.rosePrimary, () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const HealthTipsScreen()),
-        );
-      }),
-      _Entry('提醒设置', '经期 / 易孕期提醒', Icons.notifications_outlined,
-          AppColors.periwinkle, () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const SettingsScreen()),
-        );
-      }),
+      _Entry(
+        '月经去谣',
+        '破除常见误区',
+        Icons.lightbulb_outline_rounded,
+        AppColors.amber,
+        () {
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const MythListScreen()));
+        },
+      ),
+      _Entry(
+        '饮食建议',
+        '当前阶段怎么吃',
+        Icons.restaurant_outlined,
+        const Color(0xFF5B9A8B),
+        () {
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const DietScreen()));
+        },
+      ),
+      _Entry(
+        '女生注意',
+        '卫生、休息与就医',
+        Icons.favorite_outline,
+        AppColors.rosePrimary,
+        () {
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const HealthTipsScreen()));
+        },
+      ),
+      _Entry(
+        '提醒设置',
+        '经期 / 易孕期提醒',
+        Icons.notifications_outlined,
+        AppColors.periwinkle,
+        () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => const SettingsScreen(showBackButton: true),
+            ),
+          );
+        },
+      ),
     ];
     return GridView.count(
       crossAxisCount: 2,
@@ -330,45 +354,49 @@ class CareScreen extends StatelessWidget {
       childAspectRatio: 1.45,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      children: items.map((e) => GestureDetector(
-        onTap: e.onTap,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          decoration: BoxDecoration(
-            color: AppColors.bgCard,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.borderSubtle),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(e.icon, color: e.color, size: 22),
-              const SizedBox(height: 8),
-              Text(
-                e.title,
-                style: const TextStyle(
-                  fontSize: 14,
-                  height: 1.2,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
+      children: items
+          .map(
+            (e) => GestureDetector(
+              onTap: e.onTap,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                decoration: BoxDecoration(
+                  color: AppColors.bgCard,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppColors.borderSubtle),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(e.icon, color: e.color, size: 22),
+                    const SizedBox(height: 8),
+                    Text(
+                      e.title,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        height: 1.2,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      e.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        height: 1.2,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                e.subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 11,
-                  height: 1.2,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      )).toList(),
+            ),
+          )
+          .toList(),
     );
   }
 }

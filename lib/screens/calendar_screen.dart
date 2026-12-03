@@ -89,9 +89,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
             _focusedDay = focused;
           });
           // 长按直接打开当日编辑/补录
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => LogScreen(date: selected)),
-          );
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => LogScreen(date: selected)));
         },
         calendarFormat: CalendarFormat.month,
         startingDayOfWeek: StartingDayOfWeek.monday,
@@ -99,10 +99,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
         headerStyle: const HeaderStyle(
           titleCentered: true,
           formatButtonVisible: false,
-          leftChevronIcon:
-              Icon(Icons.chevron_left, color: AppColors.textPrimary),
-          rightChevronIcon:
-              Icon(Icons.chevron_right, color: AppColors.textPrimary),
+          leftChevronIcon: Icon(
+            Icons.chevron_left,
+            color: AppColors.textPrimary,
+          ),
+          rightChevronIcon: Icon(
+            Icons.chevron_right,
+            color: AppColors.textPrimary,
+          ),
           titleTextStyle: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
@@ -135,7 +139,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
           dowBuilder: (context, day) {
             final label = DateFormat.E('zh_CN').format(day); // 周一 .. 周日
             final isWeekend =
-                day.weekday == DateTime.saturday || day.weekday == DateTime.sunday;
+                day.weekday == DateTime.saturday ||
+                day.weekday == DateTime.sunday;
             return Center(
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 4, top: 2),
@@ -185,8 +190,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ),
         child: Row(
           children: [
-            Icon(Icons.touch_app_rounded,
-                color: AppColors.rosePrimary, size: 22),
+            Icon(
+              Icons.touch_app_rounded,
+              color: AppColors.rosePrimary,
+              size: 22,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -206,122 +214,155 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   void _showDayDetail(BuildContext context, CycleService svc, DateTime day) {
     final log = svc.getLog(day);
-    final phase = svc.predictedCycle?.getPhaseForDate(day);
+    final predicted = svc.predictedCycle;
+    var phase = predicted?.getPhaseForDate(day);
+    if (predicted != null &&
+        DateUtils.isSameDay(day, predicted.nextPeriodStart)) {
+      // 预测的下次经期首日：getPhaseForDate 会返回 late，这里显式标为经期。
+      phase = CyclePhase.menstruation;
+    }
     final dateLabel = DateFormat('yyyy年M月d日 EEEE', 'zh_CN').format(day);
 
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppColors.bgCard,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      builder: (_) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(dateLabel,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    )),
-                if (phase != null &&
-                    phase != CyclePhase.unknown &&
-                    phase != CyclePhase.late)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: phase.color.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(100),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      dateLabel,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
-                    child: Text(phase.label,
-                        style: TextStyle(
+                    if (phase != null &&
+                        phase != CyclePhase.unknown &&
+                        phase != CyclePhase.late)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: phase.color.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(100),
+                        ),
+                        child: Text(
+                          phase.label,
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
-                            color: phase.color)),
+                            color: phase.color,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                if (log == null)
+                  const Text(
+                    '这一天还没有记录',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
+                if (log != null) ...[
+                  _DetailRow(
+                    icon: Icons.water_drop_outlined,
+                    label: '流量',
+                    value: log.isPeriod ? log.flow.label : '无（非经期）',
+                    color: log.isPeriod
+                        ? log.flow.color
+                        : AppColors.textTertiary,
+                  ),
+                  _DetailRow(
+                    icon: Icons.healing_outlined,
+                    label: '痛感',
+                    value: log.painLevel.label,
+                    color: log.painLevel.color,
+                  ),
+                  _DetailRow(
+                    icon: Icons.emoji_emotions_outlined,
+                    label: '情绪',
+                    value: log.moods.isEmpty ? '未记录' : log.moods.join('、'),
+                    color: AppColors.textSecondary,
+                  ),
+                  if (log.note != null && log.note!.isNotEmpty)
+                    _DetailRow(
+                      icon: Icons.notes_outlined,
+                      label: '备注',
+                      value: log.note!,
+                      color: AppColors.textSecondary,
+                    ),
+                  if (log.symptoms.isNotEmpty)
+                    _DetailRow(
+                      icon: Icons.medical_information_outlined,
+                      label: '症状',
+                      value: log.symptoms.join('、'),
+                      color: AppColors.textSecondary,
+                    ),
+                ],
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => LogScreen(date: day)),
+                      );
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.rosePrimary,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: const Text('在此日记录 / 编辑'),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 18),
-            if (log == null)
-              const Text('这一天还没有记录',
-                  style: TextStyle(
-                      fontSize: 14, color: AppColors.textSecondary)),
-            if (log != null) ...[
-              _DetailRow(
-                icon: Icons.water_drop_outlined,
-                label: '流量',
-                value: log.isPeriod ? log.flow.label : '无（非经期）',
-                color: log.isPeriod ? log.flow.color : AppColors.textTertiary,
-              ),
-              _DetailRow(
-                icon: Icons.healing_outlined,
-                label: '痛感',
-                value: log.painLevel.label,
-                color: log.painLevel.color,
-              ),
-              _DetailRow(
-                icon: Icons.emoji_emotions_outlined,
-                label: '情绪',
-                value: log.moods.isEmpty
-                    ? '未记录'
-                    : log.moods.join('、'),
-                color: AppColors.textSecondary,
-              ),
-              if (log.note != null && log.note!.isNotEmpty)
-                _DetailRow(
-                  icon: Icons.notes_outlined,
-                  label: '备注',
-                  value: log.note!,
-                  color: AppColors.textSecondary,
-                ),
-              if (log.symptoms.isNotEmpty)
-                _DetailRow(
-                  icon: Icons.medical_information_outlined,
-                  label: '症状',
-                  value: log.symptoms.join('、'),
-                  color: AppColors.textSecondary,
-                ),
-            ],
-            const SizedBox(height: 18),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => LogScreen(date: day),
-                    ),
-                  );
-                },
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.rosePrimary,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                child: const Text('在此日记录 / 编辑'),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
   /// 根据当日记录 / 预测阶段，决定该单元格的标记配色；无数据则返回 null 交给默认渲染。
-  Widget? _buildMarkedCell(CycleService svc, DateTime day,
-      {bool isToday = false, bool isSelected = false}) {
+  Widget? _buildMarkedCell(
+    CycleService svc,
+    DateTime day, {
+    bool isToday = false,
+    bool isSelected = false,
+  }) {
     final log = svc.getLog(day);
-    final phase = svc.predictedCycle?.getPhaseForDate(day);
+    final predicted = svc.predictedCycle;
+    var phase = predicted?.getPhaseForDate(day);
+    if (predicted != null &&
+        DateUtils.isSameDay(day, predicted.nextPeriodStart)) {
+      phase = CyclePhase.menstruation;
+    }
     Color color;
     bool isSolid = false;
     bool ovulation = false;
@@ -345,7 +386,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
       final pc = svc.predictedCycle;
       if (pc != null) {
         final start = pc.fertileWindowStart;
-        final n = day
+        final n =
+            day
                 .difference(DateTime(start.year, start.month, start.day))
                 .inDays +
             1;
@@ -363,12 +405,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
-  Widget _dayCell(DateTime day, Color color,
-      {String? caption,
-      bool isSolid = false,
-      bool ovulation = false,
-      bool isToday = false,
-      bool isSelected = false}) {
+  Widget _dayCell(
+    DateTime day,
+    Color color, {
+    String? caption,
+    bool isSolid = false,
+    bool ovulation = false,
+    bool isToday = false,
+    bool isSelected = false,
+  }) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -380,15 +425,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
               color: isSolid
                   ? color
                   : isSelected
-                      ? AppColors.rosePrimary.withValues(alpha: 0.18)
-                      : color.withValues(alpha: 0.15),
+                  ? AppColors.rosePrimary.withValues(alpha: 0.18)
+                  : color.withValues(alpha: 0.15),
               shape: BoxShape.circle,
               border: Border.all(
                 color: isToday
                     ? AppColors.rosePrimary
                     : ovulation
-                        ? color
-                        : Colors.transparent,
+                    ? color
+                    : Colors.transparent,
                 width: isToday ? 1.5 : (ovulation ? 2 : 0),
               ),
             ),
@@ -439,8 +484,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
       ),
       child: Row(
         children: [
-          _fertileItem('下次经期', fmt.format(pc.nextPeriodStart),
-              AppColors.rosePrimary),
+          _fertileItem(
+            '下次经期',
+            fmt.format(pc.nextPeriodStart),
+            AppColors.rosePrimary,
+          ),
           _divider(),
           _fertileItem('排卵日', fmt.format(pc.ovulationDay), AppColors.amber),
           _divider(),
@@ -454,25 +502,29 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
-  Widget _divider() => Container(
-        width: 1,
-        height: 28,
-        color: AppColors.borderSubtle,
-      );
+  Widget _divider() =>
+      Container(width: 1, height: 28, color: AppColors.borderSubtle);
 
   Widget _fertileItem(String label, String value, Color color) {
     return Expanded(
       child: Column(
         children: [
-          Text(label,
-              style: const TextStyle(
-                  fontSize: 11, color: AppColors.textSecondary)),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              color: AppColors.textSecondary,
+            ),
+          ),
           const SizedBox(height: 4),
-          Text(value,
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: color)),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
         ],
       ),
     );
@@ -495,24 +547,30 @@ class _CalendarScreenState extends State<CalendarScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: items
-            .map((e) => Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: e.color,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
+            .map(
+              (e) => Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: e.color,
+                      borderRadius: BorderRadius.circular(5),
                     ),
-                    const SizedBox(width: 6),
-                    Text(e.label,
-                        style: const TextStyle(
-                            fontSize: 12, color: AppColors.textSecondary)),
-                  ],
-                ))
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    e.label,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            )
             .toList(),
       ),
     );
@@ -542,17 +600,23 @@ class _DetailRow extends StatelessWidget {
           const SizedBox(width: 12),
           SizedBox(
             width: 48,
-            child: Text(label,
-                style: const TextStyle(
-                    fontSize: 13, color: AppColors.textSecondary)),
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+              ),
+            ),
           ),
           Expanded(
-            child: Text(value,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textPrimary,
-                )),
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
+            ),
           ),
         ],
       ),
