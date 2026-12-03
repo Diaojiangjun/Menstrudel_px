@@ -1,4 +1,5 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -23,6 +24,7 @@ class NotificationService {
   static const int _ovulationNotificationId = 4;
   static const int _pmsNotificationId = 5;
   static const int _dailyTipNotificationId = 6;
+  static const int _dailyTipCount = 7;
 
   /// 每日健康一句（按日期轮换，避免天天同一句）。
   /// 含饮食 / 运动 / 睡眠 / 情绪多维度，饮食向文案占比更高。
@@ -47,13 +49,20 @@ class NotificationService {
   Future<void> init() async {
     if (_initialized) return;
     tz_data.initializeTimeZones();
-    // 应用面向中文用户，固定本地时区为 Asia/Shanghai，避免跨时区排程偏移。
+    // 优先使用设备时区；无法识别时回退到 Asia/Shanghai。
     try {
-      tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
+      final local = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(local.identifier));
     } catch (_) {
-      // 退回 UTC；相对日期计算仍按本地日期推导，偏差仅在跨时区场景出现。
+      try {
+        tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
+      } catch (_) {
+        // 最后退回 UTC；相对日期计算仍按本地日期推导。
+      }
     }
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings(
+      '@mipmap/ic_launcher',
+    );
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -67,11 +76,26 @@ class NotificationService {
     _initialized = true;
   }
 
-  /// 请求 iOS 通知授权（Android 13+ 在首次推送时由系统弹窗，无需手动请求）。
+  /// 请求通知授权。
+  ///
+  /// Android 13+ 需要运行时权限；已授权时不重复弹窗。
+  /// iOS 使用系统授权弹窗。
   Future<bool> requestPermission() async {
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (android != null) {
+      final enabled = await android.areNotificationsEnabled() ?? false;
+      if (enabled) return true;
+      final granted = await android.requestNotificationsPermission();
+      return granted ?? false;
+    }
+
     final ios = _plugin
         .resolvePlatformSpecificImplementation<
-            IOSFlutterLocalNotificationsPlugin>();
+          IOSFlutterLocalNotificationsPlugin
+        >();
     if (ios != null) {
       final granted = await ios.requestPermissions(
         alert: true,
@@ -204,13 +228,14 @@ class NotificationService {
     );
   }
 
-  /// 每日健康一句：每天早 9 点重复推送，内容按日期轮换。
+  /// 每日健康一句：按星期排 7 条每周重复的通知，文案随星期轮换。
   Future<void> scheduleDailyTip({required bool enabled}) async {
-    await _plugin.cancel(_dailyTipNotificationId);
+    for (var i = 0; i < _dailyTipCount; i++) {
+      await _plugin.cancel(_dailyTipNotificationId + i);
+    }
     if (!enabled) return;
+
     final now = tz.TZDateTime.now(tz.local);
-    final next = _at(now.add(const Duration(days: 1)), 9, 0);
-    final tip = _dailyTips[next.day % _dailyTips.length];
     const androidDetails = AndroidNotificationDetails(
       _channelId,
       _channelName,
@@ -223,16 +248,24 @@ class NotificationService {
       android: androidDetails,
       iOS: iosDetails,
     );
-    await _plugin.zonedSchedule(
-      _dailyTipNotificationId,
-      '每日健康一句',
-      tip,
-      next,
-      details,
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
-      matchDateTimeComponents: DateTimeComponents.time,
-    );
+
+    for (var weekday = 1; weekday <= 7; weekday++) {
+      var next = _at(now, 9, 0);
+      while (next.weekday != weekday || !next.isAfter(now)) {
+        next = _at(next.add(const Duration(days: 1)), 9, 0);
+      }
+      final tip = _dailyTips[(weekday - 1) % _dailyTips.length];
+      await _plugin.zonedSchedule(
+        _dailyTipNotificationId + weekday - 1,
+        '每日健康一句',
+        tip,
+        next,
+        details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+      );
+    }
   }
 }
