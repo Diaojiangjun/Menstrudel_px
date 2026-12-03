@@ -1,18 +1,41 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
+import '../services/hive_key_store.dart';
 import '../theme/app_theme.dart';
+import '../utils/pin_lockout.dart';
 import 'main_shell.dart';
 
 /// 锁屏页：仅采用数字密码（PIN）解锁，不再使用生物识别。
 ///
 /// 同时承担「首次设置密码」与「日常验证解锁」两种角色：
 /// - 用户还没有设置过 PIN（pinCode 为空）时，进入【设置模式】：
-///   引导输入并确认 4-6 位数字密码，并允许跳过。
+///   引导输入并确认 6 位数字密码，并允许跳过。
 /// - 用户已有 PIN 时，进入【验证模式】：输入密码解锁。
 ///
 /// 布局全程响应式，适配小屏手机 / 大屏手机 / 平板等不同机型。
 class LockScreen extends StatefulWidget {
-  const LockScreen({super.key});
+  /// 从后台重新锁定时的解锁回调；为空表示启动流程，解锁后进入主界面。
+  final VoidCallback? onUnlocked;
+
+  /// 启动前解锁：此时 Hive 尚未打开，需要用 PIN 直接解包数据密钥。
+  final bool bootstrap;
+
+  /// 启动解锁页的“忘记密码”处理：由外层执行清除本地数据并重新开始。
+  final VoidCallback? onForgotPin;
+
+  const LockScreen({
+    super.key,
+    this.onUnlocked,
+    this.bootstrap = false,
+    this.onForgotPin,
+  });
+
+  static int _visibleCount = 0;
+
+  /// 当前是否有锁屏可见（启动锁屏或后台锁定遮罩）。
+  static bool get isVisible => _visibleCount > 0;
 
   @override
   State<LockScreen> createState() => _LockScreenState();
@@ -25,19 +48,69 @@ class _LockScreenState extends State<LockScreen> {
   String? _errorTip;
   bool _confirmMode = false;
   String? _firstPin;
+  bool _isSubmitting = false;
 
   /// 是否处于首次设置模式（还没有 PIN）。
-  bool get _isSetupMode => !_auth.hasPin;
+  bool get _isSetupMode => !widget.bootstrap && !_auth.hasPin;
+
+  @override
+  void initState() {
+    super.initState();
+    LockScreen._visibleCount++;
+    _loadLockout();
+  }
+
+  Future<void> _loadLockout() async {
+    await _auth.refreshAttempts();
+    if (!mounted) return;
+    final remaining = _auth.lockoutRemaining;
+    if (remaining > Duration.zero) {
+      setState(() {
+        _errorTip = '尝试次数过多，请 ${remaining.inSeconds + 1} 秒后再试';
+      });
+    }
+  }
 
   @override
   void dispose() {
+    if (LockScreen._visibleCount > 0) LockScreen._visibleCount--;
     super.dispose();
   }
 
-  void _goHome() {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const MainShell()),
+  Future<void> _forgotPin() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('忘记密码'),
+        content: const Text(
+          '知序 的数据密钥由数字密码保护，忘记密码后无法解密并恢复原有记录。\n\n'
+          '你可以清除本地数据后重新开始，此操作不可恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.roseDeep),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('清除并重新开始'),
+          ),
+        ],
+      ),
     );
+    if (confirmed == true) widget.onForgotPin?.call();
+  }
+
+  void _goHome() {
+    final onUnlocked = widget.onUnlocked;
+    if (onUnlocked != null) {
+      onUnlocked();
+      return;
+    }
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => const MainShell()));
   }
 
   void _clearError() {
@@ -51,7 +124,9 @@ class _LockScreenState extends State<LockScreen> {
   void _onKey(String key) {
     if (key == 'del') {
       if (_pinInput.isNotEmpty) {
-        setState(() => _pinInput = _pinInput.substring(0, _pinInput.length - 1));
+        setState(
+          () => _pinInput = _pinInput.substring(0, _pinInput.length - 1),
+        );
         _clearError();
       }
       return;
@@ -62,57 +137,116 @@ class _LockScreenState extends State<LockScreen> {
     if (_pinInput.length == 6) _submitPin();
   }
 
-  void _submitPin() {
-    if (_pinInput.length < 4) {
-      _setError('请输入至少 4 位密码');
+  Future<void> _submitPin() async {
+    if (_isSubmitting) return;
+    final pin = _pinInput;
+    // 设置新密码必须 6 位；解锁兼容历史 4–5 位密码。
+    if (pin.length < (_isSetupMode ? 6 : 4)) {
+      _setError(_isSetupMode ? '请输入 6 位密码' : '请输入至少 4 位密码');
       return;
     }
-    if (_isSetupMode) {
-      if (!_confirmMode) {
-        _firstPin = _pinInput;
-        setState(() {
-          _confirmMode = true;
-          _pinInput = '';
-          _errorTip = null;
-        });
+    _isSubmitting = true;
+    try {
+      if (widget.bootstrap) {
+        await _auth.refreshAttempts();
+        if (_auth.isLockedOut) {
+          final remaining = _auth.lockoutRemaining;
+          if (!mounted) return;
+          _setError('尝试次数过多，请 ${remaining.inSeconds + 1} 秒后再试');
+          setState(() => _pinInput = '');
+          return;
+        }
+        try {
+          await HiveKeyStore.instance.unlockWithPin(pin);
+        } on WrongPinException {
+          await _auth.registerFailure();
+          if (!mounted) return;
+          final remaining = _auth.lockoutRemaining;
+          if (remaining > Duration.zero) {
+            _setError('尝试次数过多，请 ${remaining.inSeconds + 1} 秒后再试');
+          } else {
+            final left = pinMaxAttemptsBeforeLock - _auth.failedAttempts;
+            _setError(left > 0 ? '密码不正确，还可尝试 $left 次' : '密码不正确，请重试');
+          }
+          setState(() => _pinInput = '');
+          return;
+        } catch (_) {
+          if (!mounted) return;
+          _setError('无法解锁本地数据，请重试');
+          setState(() => _pinInput = '');
+          return;
+        }
+        await _auth.resetAttempts();
+        if (!mounted) return;
+        _goHome();
         return;
       }
-      if (_pinInput == _firstPin) {
-        _auth.setPin(_pinInput);
+      if (_isSetupMode) {
+        if (!_confirmMode) {
+          _firstPin = pin;
+          setState(() {
+            _confirmMode = true;
+            _pinInput = '';
+            _errorTip = null;
+          });
+          return;
+        }
+        if (pin == _firstPin) {
+          await _auth.setPin(pin);
+          if (!mounted) return;
+          _goHome();
+        } else {
+          if (!mounted) return;
+          _setError('两次输入的密码不一致');
+          setState(() {
+            _confirmMode = false;
+            _firstPin = null;
+            _pinInput = '';
+          });
+        }
+        return;
+      }
+      final ok = await _auth.validatePin(pin);
+      if (!mounted) return;
+      if (ok) {
         _goHome();
       } else {
-        _setError('两次输入的密码不一致');
-        setState(() {
-          _confirmMode = false;
-          _firstPin = null;
-          _pinInput = '';
-        });
+        final remaining = _auth.lockoutRemaining;
+        if (remaining > Duration.zero) {
+          _setError('尝试次数过多，请 ${remaining.inSeconds + 1} 秒后再试');
+        } else {
+          final left = pinMaxAttemptsBeforeLock - _auth.failedAttempts;
+          _setError(left > 0 ? '密码不正确，还可尝试 $left 次' : '密码不正确，请重试');
+        }
+        setState(() => _pinInput = '');
       }
-      return;
-    }
-    if (_auth.validatePin(_pinInput)) {
-      _goHome();
-    } else {
-      _setError('密码不正确，请重试');
-      setState(() => _pinInput = '');
+    } catch (_) {
+      if (mounted) _setError('操作失败，请重试');
+    } finally {
+      _isSubmitting = false;
     }
   }
 
   Future<void> _skipLock() async {
-    await _auth.disableLock();
+    try {
+      await _auth.disableLock();
+    } catch (e) {
+      if (!mounted) return;
+      _setError('关闭密码锁失败，请重试');
+      return;
+    }
     if (mounted) _goHome();
   }
 
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
-    final screenWidth = MediaQuery.of(context).size.width;
     // 按屏幕高度缩放标题/圆点，保证小屏机型不溢出、大屏不空旷。
     final scale = screenHeight < 640
         ? 0.82
         : screenHeight > 880
-            ? 1.0
-            : 0.92;
+        ? 1.0
+        : 0.92;
 
     return Scaffold(
       body: Container(
@@ -120,11 +254,7 @@ class _LockScreenState extends State<LockScreen> {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFFFF0F3),
-              Color(0xFFFDF8FF),
-              Color(0xFFF5F1FC),
-            ],
+            colors: [Color(0xFFFFF0F3), Color(0xFFFDF8FF), Color(0xFFF5F1FC)],
           ),
         ),
         child: Stack(
@@ -168,11 +298,15 @@ class _LockScreenState extends State<LockScreen> {
             SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  // 键盘区最大宽度，平板/折叠屏时居中而非铺满。
-                  final keypadWidth = (constraints.maxWidth - 48).clamp(
-                    260.0,
-                    (screenWidth > 600 ? 360.0 : constraints.maxWidth - 48),
-                  );
+                  // 键盘区宽度：不超过可用宽度，且不超过 360（平板/折叠屏居中而非铺满）。
+                  //
+                  // 注意：num.clamp 要求 lower <= upper，否则直接抛 ArgumentError。
+                  // 旧实现把下限写死 260、上限写死 available，在窄屏机型
+                  // （折叠屏外屏 280dp、分屏小窗、分屏态可用宽度 < 308dp）
+                  // 会得到 upper < lower，锁屏直接崩溃、App 无法进入。
+                  // 这里只做上限收敛，永远满足 lower(0) <= upper(360)。
+                  final available = math.max(0.0, constraints.maxWidth - 48);
+                  final keypadWidth = available.clamp(0.0, 360.0);
                   return SingleChildScrollView(
                     physics: const ClampingScrollPhysics(),
                     child: ConstrainedBox(
@@ -186,7 +320,9 @@ class _LockScreenState extends State<LockScreen> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               _buildAppHeader(scale),
-                              SizedBox(height: (screenHeight * 0.04).clamp(20.0, 44.0)),
+                              SizedBox(
+                                height: (screenHeight * 0.04).clamp(20.0, 44.0),
+                              ),
                               _buildPinDots(scale),
                               if (_errorTip != null) ...[
                                 const SizedBox(height: 14),
@@ -201,10 +337,15 @@ class _LockScreenState extends State<LockScreen> {
                                 ),
                               ] else
                                 const SizedBox(height: 14),
-                              SizedBox(height: (screenHeight * 0.03).clamp(16.0, 32.0)),
+                              SizedBox(
+                                height: (screenHeight * 0.03).clamp(16.0, 32.0),
+                              ),
                               _buildKeypad(keypadWidth),
                               const SizedBox(height: 18),
-                              if (_pinInput.length >= 4 && _pinInput.length < 6)
+                              // 未满 6 位时保留确认入口：
+                              // 设置模式要求 6 位，验证模式兼容历史 4-5 位密码；
+                              // 缺了它，用户在输入不足时得不到任何反馈。
+                              if (_pinInput.isNotEmpty && _pinInput.length < 6)
                                 _buildConfirmButton(),
                               if (_isSetupMode) ...[
                                 const SizedBox(height: 14),
@@ -213,13 +354,31 @@ class _LockScreenState extends State<LockScreen> {
                                   style: TextButton.styleFrom(
                                     foregroundColor: AppColors.textTertiary,
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 16, vertical: 8),
+                                      horizontal: 16,
+                                      vertical: 8,
+                                    ),
                                   ),
                                   child: const Text('暂不设置，直接进入'),
                                 ),
                               ],
+                              if (widget.bootstrap &&
+                                  widget.onForgotPin != null) ...[
+                                const SizedBox(height: 8),
+                                TextButton(
+                                  onPressed: _forgotPin,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppColors.textSecondary,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                  child: const Text('忘记密码？'),
+                                ),
+                              ],
                               SizedBox(
-                                height: MediaQuery.of(context).padding.bottom > 0
+                                height:
+                                    MediaQuery.of(context).padding.bottom > 0
                                     ? 12
                                     : 20,
                               ),
@@ -250,7 +409,11 @@ class _LockScreenState extends State<LockScreen> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(logoSize * 0.34),
             gradient: const LinearGradient(
-              colors: [Color(0xFFF58CA5), AppColors.rosePrimary, AppColors.roseDeep],
+              colors: [
+                Color(0xFFF58CA5),
+                AppColors.rosePrimary,
+                AppColors.roseDeep,
+              ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -281,9 +444,7 @@ class _LockScreenState extends State<LockScreen> {
         const SizedBox(height: 8),
         Text(
           _isSetupMode
-              ? (_confirmMode
-                  ? '再次输入以确认'
-                  : '设置一个 4-6 位数字密码，保护你的经期日记')
+              ? (_confirmMode ? '再次输入以确认' : '设置一个 6 位数字密码，保护你的经期日记')
               : '请输入密码解锁知序',
           textAlign: TextAlign.center,
           style: const TextStyle(
@@ -311,7 +472,9 @@ class _LockScreenState extends State<LockScreen> {
             shape: BoxShape.circle,
             color: filled ? AppColors.rosePrimary : Colors.white,
             border: Border.all(
-              color: filled ? AppColors.rosePrimary : AppColors.rosePrimary.withValues(alpha: 0.35),
+              color: filled
+                  ? AppColors.rosePrimary
+                  : AppColors.rosePrimary.withValues(alpha: 0.35),
               width: 1.5,
             ),
           ),
@@ -323,12 +486,7 @@ class _LockScreenState extends State<LockScreen> {
   Widget _buildKeypad(double width) {
     const gap = 14.0;
     final btn = (width - gap * 2) / 3;
-    const keys = [
-      '1', '2', '3',
-      '4', '5', '6',
-      '7', '8', '9',
-      '', '0', 'del',
-    ];
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
     return SizedBox(
       width: width,
       child: GridView.count(
@@ -359,8 +517,11 @@ class _LockScreenState extends State<LockScreen> {
           height: size,
           child: Center(
             child: isDel
-                ? Icon(Icons.backspace_outlined,
-                    size: size * 0.34, color: AppColors.textSecondary)
+                ? Icon(
+                    Icons.backspace_outlined,
+                    size: size * 0.34,
+                    color: AppColors.textSecondary,
+                  )
                 : Text(
                     key,
                     style: TextStyle(
@@ -375,6 +536,7 @@ class _LockScreenState extends State<LockScreen> {
     );
   }
 
+  /// 历史 4–5 位密码无法自动提交时，提供手动解锁按钮。
   Widget _buildConfirmButton() {
     return SizedBox(
       width: 200,
@@ -384,10 +546,12 @@ class _LockScreenState extends State<LockScreen> {
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.rosePrimary,
           foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(100),
+          ),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
-        child: Text(_isSetupMode ? '下一步' : '解锁'),
+        child: Text(_isSetupMode ? '确定' : '解锁'),
       ),
     );
   }

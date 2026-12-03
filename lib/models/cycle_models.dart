@@ -374,30 +374,36 @@ class DailyLog {
   bool get isPeriod => flow != FlowRate.none;
 
   Map<String, dynamic> toJson() => {
-        'date': date.toIso8601String(),
-        'flow': flow.intValue,
-        'painLevel': painLevel.intValue,
-        'moods': moods.toList(),
-        'symptoms': symptoms.toList(),
-        'weight': weight,
-        'note': note,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'date': date.toIso8601String(),
+    'flow': flow.intValue,
+    'painLevel': painLevel.intValue,
+    'moods': moods.toList(),
+    'symptoms': symptoms.toList(),
+    'weight': weight,
+    'note': note,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   factory DailyLog.fromJson(Map<String, dynamic> json) => DailyLog(
-        date: DateTime.parse(json['date'] as String),
-        flow: FlowRate.values[(json['flow'] as int? ?? 0).clamp(0, 4)],
-        painLevel: PainLevel.values[(json['painLevel'] as int? ?? 0).clamp(0, 4)],
-        moods: _parseTagList(json['moods'], Mood.values.length,
-            (i) => Mood.values[i].label),
-        symptoms: _parseTagList(json['symptoms'], Symptom.values.length,
-            (i) => Symptom.values[i].label),
-        weight: (json['weight'] as num?)?.toDouble(),
-        note: json['note'] as String?,
-        createdAt: DateTime.parse(
-          json['createdAt'] as String? ?? DateTime.now().toIso8601String(),
-        ),
-      );
+    date: DateTime.parse(json['date'] as String),
+    flow: FlowRate.values[(json['flow'] as int? ?? 0).clamp(0, 4)],
+    painLevel: PainLevel.values[(json['painLevel'] as int? ?? 0).clamp(0, 4)],
+    moods: _parseTagList(
+      json['moods'],
+      Mood.values.length,
+      (i) => Mood.values[i].label,
+    ),
+    symptoms: _parseTagList(
+      json['symptoms'],
+      Symptom.values.length,
+      (i) => Symptom.values[i].label,
+    ),
+    weight: (json['weight'] as num?)?.toDouble(),
+    note: json['note'] as String?,
+    createdAt: DateTime.parse(
+      json['createdAt'] as String? ?? DateTime.now().toIso8601String(),
+    ),
+  );
 }
 
 /// 下次经期预测结果。
@@ -542,6 +548,12 @@ class CycleSettings {
   int defaultPeriodLength;
   bool usePinLock;
   String? pinCode;
+  bool pinConfigured;
+  String? pinSalt;
+  String? pinHash;
+  int? pinVersion;
+  int pinFailedAttempts;
+  int? pinLockedUntilEpochMs;
   bool reminderEnabled;
   int reminderDaysBefore;
   bool fertilityReminderEnabled;
@@ -565,6 +577,12 @@ class CycleSettings {
     this.defaultPeriodLength = 5,
     this.usePinLock = true,
     this.pinCode,
+    this.pinConfigured = false,
+    this.pinSalt,
+    this.pinHash,
+    this.pinVersion,
+    this.pinFailedAttempts = 0,
+    this.pinLockedUntilEpochMs,
     this.reminderEnabled = true,
     this.reminderDaysBefore = 3,
     this.fertilityReminderEnabled = true,
@@ -572,76 +590,99 @@ class CycleSettings {
     this.ovulationReminderEnabled = false,
     this.pmsReminderEnabled = false,
     this.dailyTipReminderEnabled = false,
-    this.        onboardingDone = false,
-        this.username,
-        this.heightCm,
-        this.lastFlowRate,
-        this.lastPainLevel,
-        this.favoriteMythIds = const [],
-        this.customMoods = const [],
-        this.customSymptoms = const [],
-        this.privacyAccepted = false,
-        this.mythFeedback = const {},
-      });
+    this.onboardingDone = false,
+    this.username,
+    this.heightCm,
+    this.lastFlowRate,
+    this.lastPainLevel,
+    this.favoriteMythIds = const [],
+    this.customMoods = const [],
+    this.customSymptoms = const [],
+    this.privacyAccepted = false,
+    this.mythFeedback = const {},
+  });
+
+  /// 是否已设置 PIN。
+  ///
+  /// 新版凭据保存在系统安全存储中，由 `pinConfigured` 标记；
+  /// 同时兼容旧版 Hive `pinHash` 与更早的明文 `pinCode`。
+  bool get hasPin =>
+      pinConfigured ||
+      (pinHash?.isNotEmpty ?? false) ||
+      (pinCode?.isNotEmpty ?? false);
 
   Map<String, dynamic> toJson() => {
-        'defaultCycleLength': defaultCycleLength,
-        'defaultPeriodLength': defaultPeriodLength,
-        'usePinLock': usePinLock,
-        'pinCode': pinCode,
-        'reminderEnabled': reminderEnabled,
-        'reminderDaysBefore': reminderDaysBefore,
-        'fertilityReminderEnabled': fertilityReminderEnabled,
-        'periodDayReminderEnabled': periodDayReminderEnabled,
-        'ovulationReminderEnabled': ovulationReminderEnabled,
-        'pmsReminderEnabled': pmsReminderEnabled,
-        'dailyTipReminderEnabled': dailyTipReminderEnabled,
-        'onboardingDone': onboardingDone,
-        'username': username,
-        'heightCm': heightCm,
-        'lastFlowRate': lastFlowRate?.index,
-        'lastPainLevel': lastPainLevel?.index,
-        'favoriteMythIds': favoriteMythIds,
-        'customMoods': customMoods,
-        'customSymptoms': customSymptoms,
-        'privacyAccepted': privacyAccepted,
-        'mythFeedback': mythFeedback,
-      };
+    'defaultCycleLength': defaultCycleLength,
+    'defaultPeriodLength': defaultPeriodLength,
+    'usePinLock': usePinLock,
+    'pinCode': pinCode,
+    'pinConfigured': pinConfigured,
+    'pinSalt': pinSalt,
+    'pinHash': pinHash,
+    'pinVersion': pinVersion,
+    'pinFailedAttempts': pinFailedAttempts,
+    'pinLockedUntilEpochMs': pinLockedUntilEpochMs,
+    'reminderEnabled': reminderEnabled,
+    'reminderDaysBefore': reminderDaysBefore,
+    'fertilityReminderEnabled': fertilityReminderEnabled,
+    'periodDayReminderEnabled': periodDayReminderEnabled,
+    'ovulationReminderEnabled': ovulationReminderEnabled,
+    'pmsReminderEnabled': pmsReminderEnabled,
+    'dailyTipReminderEnabled': dailyTipReminderEnabled,
+    'onboardingDone': onboardingDone,
+    'username': username,
+    'heightCm': heightCm,
+    'lastFlowRate': lastFlowRate?.index,
+    'lastPainLevel': lastPainLevel?.index,
+    'favoriteMythIds': favoriteMythIds,
+    'customMoods': customMoods,
+    'customSymptoms': customSymptoms,
+    'privacyAccepted': privacyAccepted,
+    'mythFeedback': mythFeedback,
+  };
 
   factory CycleSettings.fromJson(Map<String, dynamic> json) => CycleSettings(
-        defaultCycleLength: json['defaultCycleLength'] as int? ?? 28,
-        defaultPeriodLength: json['defaultPeriodLength'] as int? ?? 5,
-        usePinLock: json['usePinLock'] as bool? ?? true,
-        pinCode: json['pinCode'] as String?,
-        reminderEnabled: json['reminderEnabled'] as bool? ?? true,
-        reminderDaysBefore: json['reminderDaysBefore'] as int? ?? 3,
-        fertilityReminderEnabled: json['fertilityReminderEnabled'] as bool? ?? true,
-        periodDayReminderEnabled: json['periodDayReminderEnabled'] as bool? ?? true,
-        ovulationReminderEnabled: json['ovulationReminderEnabled'] as bool? ?? false,
-        pmsReminderEnabled: json['pmsReminderEnabled'] as bool? ?? false,
-        dailyTipReminderEnabled: json['dailyTipReminderEnabled'] as bool? ?? false,
-        onboardingDone: json['onboardingDone'] as bool? ?? false,
-        username: json['username'] as String?,
-        heightCm: (json['heightCm'] as num?)?.toDouble(),
-        lastFlowRate: json['lastFlowRate'] == null
-            ? null
-            : FlowRate.values[json['lastFlowRate'] as int],
-        lastPainLevel: json['lastPainLevel'] == null
-            ? null
-            : PainLevel.values[json['lastPainLevel'] as int],
-        favoriteMythIds: ((json['favoriteMythIds'] as List<dynamic>?) ?? [])
-            .map((e) => e as String)
-            .toList(),
-        customMoods: ((json['customMoods'] as List<dynamic>?) ?? [])
-            .map((e) => e as String)
-            .toList(),
-        customSymptoms: ((json['customSymptoms'] as List<dynamic>?) ?? [])
-            .map((e) => e as String)
-            .toList(),
-        privacyAccepted: json['privacyAccepted'] as bool? ?? false,
-        mythFeedback: (json['mythFeedback'] as Map<String, dynamic>? ?? {})
-            .map((k, v) => MapEntry(k, v as int)),
-      );
+    defaultCycleLength: json['defaultCycleLength'] as int? ?? 28,
+    defaultPeriodLength: json['defaultPeriodLength'] as int? ?? 5,
+    usePinLock: json['usePinLock'] as bool? ?? true,
+    pinCode: json['pinCode'] as String?,
+    pinConfigured: json['pinConfigured'] as bool? ?? false,
+    pinSalt: json['pinSalt'] as String?,
+    pinHash: json['pinHash'] as String?,
+    pinVersion: (json['pinVersion'] as num?)?.toInt(),
+    pinFailedAttempts: (json['pinFailedAttempts'] as num?)?.toInt() ?? 0,
+    pinLockedUntilEpochMs: (json['pinLockedUntilEpochMs'] as num?)?.toInt(),
+    reminderEnabled: json['reminderEnabled'] as bool? ?? true,
+    reminderDaysBefore: json['reminderDaysBefore'] as int? ?? 3,
+    fertilityReminderEnabled: json['fertilityReminderEnabled'] as bool? ?? true,
+    periodDayReminderEnabled: json['periodDayReminderEnabled'] as bool? ?? true,
+    ovulationReminderEnabled:
+        json['ovulationReminderEnabled'] as bool? ?? false,
+    pmsReminderEnabled: json['pmsReminderEnabled'] as bool? ?? false,
+    dailyTipReminderEnabled: json['dailyTipReminderEnabled'] as bool? ?? false,
+    onboardingDone: json['onboardingDone'] as bool? ?? false,
+    username: json['username'] as String?,
+    heightCm: (json['heightCm'] as num?)?.toDouble(),
+    lastFlowRate: json['lastFlowRate'] == null
+        ? null
+        : FlowRate.values[json['lastFlowRate'] as int],
+    lastPainLevel: json['lastPainLevel'] == null
+        ? null
+        : PainLevel.values[json['lastPainLevel'] as int],
+    favoriteMythIds: ((json['favoriteMythIds'] as List<dynamic>?) ?? [])
+        .map((e) => e as String)
+        .toList(),
+    customMoods: ((json['customMoods'] as List<dynamic>?) ?? [])
+        .map((e) => e as String)
+        .toList(),
+    customSymptoms: ((json['customSymptoms'] as List<dynamic>?) ?? [])
+        .map((e) => e as String)
+        .toList(),
+    privacyAccepted: json['privacyAccepted'] as bool? ?? false,
+    mythFeedback: (json['mythFeedback'] as Map<String, dynamic>? ?? {}).map(
+      (k, v) => MapEntry(k, v as int),
+    ),
+  );
 }
 
 /// BMI 计算结果与分类（采用中国成人标准）。
@@ -650,11 +691,7 @@ class BmiResult {
   final String category;
   final Color color;
 
-  BmiResult({
-    required this.value,
-    required this.category,
-    required this.color,
-  });
+  BmiResult({required this.value, required this.category, required this.color});
 
   /// 根据身高(cm)与体重(kg)计算 BMI 并分类；数据不足时返回 null。
   static BmiResult? from(double? weightKg, double? heightCm) {

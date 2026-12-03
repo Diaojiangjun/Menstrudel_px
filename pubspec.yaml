@@ -52,6 +52,15 @@ dependencies:
   # Date / number formatting
   intl: ^0.20.2
 
+  # PIN hashing (PBKDF2-HMAC-SHA256)
+  crypto: ^3.0.7
+
+  # AES-GCM 用于包装/解包 Hive 数据密钥
+  cryptography: ^2.7.0
+
+  # Encrypted PIN credential storage (Android Keystore / iOS Keychain)
+  flutter_secure_storage: ^9.2.4
+
   # Storage path helpers
   path_provider: ^2.1.3
 
