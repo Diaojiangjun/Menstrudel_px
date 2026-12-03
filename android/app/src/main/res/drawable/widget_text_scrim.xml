@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <!-- 仅文字区背后的轻透磨砂，保证红环内文字在任何壁纸上都清晰 -->
-    <solid android:color="#E6FFFFFF" />
-    <corners android:radius="22dp" />
-</shape>

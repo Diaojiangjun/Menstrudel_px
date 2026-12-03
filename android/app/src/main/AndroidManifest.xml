@@ -24,21 +24,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
-                <!-- 桌面小组件点击后回到 App -->
-                <action android:name="es.antonborri.home_widget.action.LAUNCH"/>
             </intent-filter>
         </activity>
-        <!-- 桌面小组件：环形容积显示距离下次经期的天数 -->
-        <receiver
-            android:name=".HomeScreenWidgetProvider"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_info" />
-        </receiver>
         <!-- 本地通知：定时排程与开机后恢复 -->
         <receiver
             android:exported="false"
