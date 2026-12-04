@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../utils/pin_hasher.dart';
@@ -57,7 +58,17 @@ class HiveKeyConfig {
 /// - 未设置 / 关闭 PIN 时，DEK 由安全存储中的随机设备 KEK 包装；
 /// - 修改 PIN 只需重新包装 DEK，不需要重新加密全部 Hive 数据。
 class HiveKeyStore {
-  static final HiveKeyStore instance = HiveKeyStore();
+  static final HiveKeyStore _default = HiveKeyStore();
+
+  /// 全局实例。
+  static HiveKeyStore get instance => _debugInstance ?? _default;
+
+  /// 仅供测试替换单例，避免依赖平台安全存储。
+  static HiveKeyStore? _debugInstance;
+
+  /// 测试用：替换全局实例；传 null 恢复默认。
+  @visibleForTesting
+  static set debugInstance(HiveKeyStore? value) => _debugInstance = value;
 
   static const String _configKey = 'zhixu.hive.vault';
   static const String _legacyKeyName = 'zhixu.hive.key';

@@ -28,11 +28,17 @@ class StorageService {
   ///
   /// 正常情况下启动流程已经通过 [HiveKeyStore] 解锁数据密钥；
   /// 若尚未解锁（例如无 PIN 场景），则使用设备密钥完成解锁。
-  Future<void> init({List<int>? dataKey}) async {
+  ///
+  /// [hivePath] 仅供测试注入临时目录，为空时使用应用文档目录。
+  Future<void> init({List<int>? dataKey, String? hivePath}) async {
     if (_logsBox != null && _settingsBox != null) return;
     // Hive 只允许初始化一次；启动失败重试时跳过重复初始化。
     if (!_hiveInitialized) {
-      await Hive.initFlutter();
+      if (hivePath != null) {
+        Hive.init(hivePath);
+      } else {
+        await Hive.initFlutter();
+      }
       _hiveInitialized = true;
     }
 

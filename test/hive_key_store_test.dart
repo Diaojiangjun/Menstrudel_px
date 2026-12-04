@@ -1,67 +1,16 @@
 import 'dart:convert';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:menstrudel/services/hive_key_store.dart';
 import 'package:menstrudel/services/pin_credential_store.dart';
 import 'package:menstrudel/utils/pin_hasher.dart';
 
-/// 内存版安全存储，替代平台通道。
-class _FakeSecureStorage extends FlutterSecureStorage {
-  final Map<String, String> values = {};
-
-  _FakeSecureStorage()
-    : super(aOptions: const AndroidOptions(encryptedSharedPreferences: true));
-
-  @override
-  Future<String?> read({
-    required String key,
-    IOSOptions? iOptions,
-    AndroidOptions? aOptions,
-    LinuxOptions? lOptions,
-    WebOptions? webOptions,
-    MacOsOptions? mOptions,
-    WindowsOptions? wOptions,
-  }) async {
-    return values[key];
-  }
-
-  @override
-  Future<void> write({
-    required String key,
-    required String? value,
-    IOSOptions? iOptions,
-    AndroidOptions? aOptions,
-    LinuxOptions? lOptions,
-    WebOptions? webOptions,
-    MacOsOptions? mOptions,
-    WindowsOptions? wOptions,
-  }) async {
-    if (value == null) {
-      values.remove(key);
-    } else {
-      values[key] = value;
-    }
-  }
-
-  @override
-  Future<void> delete({
-    required String key,
-    IOSOptions? iOptions,
-    AndroidOptions? aOptions,
-    LinuxOptions? lOptions,
-    WebOptions? webOptions,
-    MacOsOptions? mOptions,
-    WindowsOptions? wOptions,
-  }) async {
-    values.remove(key);
-  }
-}
+import 'support/fake_secure_storage.dart';
 
 void main() {
   group('Hive 密钥包装', () {
     test('首次启动生成密钥并用设备密钥包装', () async {
-      final storage = _FakeSecureStorage();
+      final storage = FakeSecureStorage();
       final keyStore = HiveKeyStore(storage: storage, iterations: 1000);
 
       expect(await keyStore.resolveUnlockMode(), HiveUnlockMode.device);
@@ -73,7 +22,7 @@ void main() {
     });
 
     test('设备模式重启后可解包出相同密钥', () async {
-      final storage = _FakeSecureStorage();
+      final storage = FakeSecureStorage();
       final first = HiveKeyStore(storage: storage, iterations: 1000);
       final key = await first.unlockWithDevice();
 
@@ -83,7 +32,7 @@ void main() {
     });
 
     test('设置 PIN 后需要 PIN 解锁，错误 PIN 被拒绝', () async {
-      final storage = _FakeSecureStorage();
+      final storage = FakeSecureStorage();
       final first = HiveKeyStore(storage: storage, iterations: 1000);
       final key = await first.unlockWithDevice();
       await first.wrapWithPin('123456');
@@ -99,7 +48,7 @@ void main() {
     });
 
     test('旧版原始密钥 + PIN 凭据会迁移为 PIN 包装', () async {
-      final storage = _FakeSecureStorage();
+      final storage = FakeSecureStorage();
       final legacyKey = List<int>.generate(32, (i) => i + 1);
       storage.values['zhixu.hive.key'] = base64Encode(legacyKey);
 
@@ -127,7 +76,7 @@ void main() {
     });
 
     test('设备包装 + PIN 待迁移标记会让下次启动要求 PIN', () async {
-      final storage = _FakeSecureStorage();
+      final storage = FakeSecureStorage();
       final credentialStore = SecurePinCredentialStore(storage: storage);
       final salt = generatePinSalt();
       await credentialStore.write(
@@ -156,7 +105,7 @@ void main() {
     });
 
     test('旧版原始密钥无 PIN 时迁移为设备密钥包装', () async {
-      final storage = _FakeSecureStorage();
+      final storage = FakeSecureStorage();
       final legacyKey = List<int>.generate(32, (i) => 255 - i);
       storage.values['zhixu.hive.key'] = base64Encode(legacyKey);
 
