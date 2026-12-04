@@ -52,8 +52,9 @@ void main() {
     addTearDown(() async {
       await Hive.close();
       HiveKeyStore.debugInstance = null;
-      if (Directory(dir).existsSync())
+      if (Directory(dir).existsSync()) {
         Directory(dir).deleteSync(recursive: true);
+      }
     });
 
     // ── 升级前：8 月版明文状态 ───────────────────────────────
