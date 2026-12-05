@@ -1,0 +1,224 @@
+%% ============================================================
+%% 知序 · UI 精修 · 时序图（Task #2 架构设计）
+%% 对应文档：docs/wiki/10-UI精修-架构设计.md
+%% ============================================================
+
+%% ---------- 4.1 App 启动与个性化偏好注入 ----------
+sequenceDiagram
+    autonumber
+    participant OS as 系统
+    participant M as main()
+    participant KS as HiveKeyStore
+    participant CS as CycleService
+    participant SS as StorageService
+    participant AT as AppTheme
+    participant ACC as AccentTheme
+    participant TK as ZhixuTokens
+    participant App as ZhixuApp
+    participant UI as 各页面
+
+    OS->>M: 启动
+    M->>KS: resolveUnlockMode()
+    alt 已配置 PIN
+        M->>App: runApp(ZhixuStartupApp)
+        App->>SS: getSettings() → themeMode/accent/fontScale/shapeStyle
+        App->>AT: build(brightness, settings)
+    else 无 PIN
+        M->>KS: unlockWithDevice()
+        M->>CS: init() → refresh()
+        M->>App: runApp(ZhixuApp())
+    end
+    App->>SS: getSettings()
+    App->>AT: build(brightness: light/dark, settings)
+    AT->>ACC: resolve(settings.accentTheme, brightness)
+    ACC-->>AT: AccentPalette(primary/soft/deep/text/onPrimary)
+    AT->>AT: 重建 ColorScheme(primary/onPrimary/primaryContainer/...)
+    AT->>TK: 构造 ZhixuTokens(palette, shape, fontScale, factor)
+    AT-->>App: ThemeData (extensions: [ZhixuTokens])
+    App->>App: MaterialApp(theme, darkTheme, themeMode, builder)
+    Note over App: builder 覆盖 MediaQuery.textScaler
+    App->>App: factor = max(用户档位系数, 系统 textScaler@14px)
+    App->>App: MediaQuery(textScaler: TextScaler.linear(factor))
+    App->>UI: 渲染
+    UI->>TK: Theme.of(context).extension<ZhixuTokens>()
+    TK-->>UI: palette + shape + fontScaleKey
+    UI-->>OS: 首帧
+    Note over UI: 页面内一律用 AppColors.of(context) / AppRadius.of(context)，不读 const
+
+%% ---------- 4.2 个性化页：调整即时生效 + 自动持久化 ----------
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant PS as PersonalizationScreen
+    participant ST as StorageService
+    participant CS as CycleService
+    participant AT as AppTheme
+    participant Acc as AccentTheme
+    participant App as ZhixuApp
+    participant UI as 全 App 页面
+
+    U->>PS: 打开「个性化」
+    PS->>ST: getSettings()
+    ST-->>PS: accent/fontScale/shapeStyle/homeModules
+    PS->>PS: 初始化本地草稿状态（与持久化同源）
+    PS->>AT: build(brightness, 草稿 settings)
+    AT->>Acc: resolve(草稿 accentKey)
+    Acc-->>AT: AccentPalette
+    AT-->>PS: 预览用 ThemeData
+    Note over PS: 预览区用嵌套 Theme + MediaQuery 覆盖，不污染全局
+
+    U->>PS: 点选「薰衣草」色板
+    PS->>PS: setState(草稿.accent='lavender') → 预览即时重绘
+    PS->>ST: saveSettings(草稿)
+    ST-->>PS: 落盘 Hive settingsEnc
+    PS->>CS: updateAppearance(草稿)
+    CS->>CS: notifyListeners()
+    CS-->>App: 广播
+    App->>AT: build(brightness, 新 settings)
+    AT->>Acc: resolve('lavender')
+    Acc-->>AT: AccentPalette
+    AT-->>App: 新 ThemeData（primary=薰衣草）
+    App-->>UI: 重建
+    UI-->>U: 底部导航选中圆 / 按钮 / 开关 / 图表主色同步变色
+    Note over UI: 周期阶段四色不变（语义色优先级高于强调色）
+
+    U->>PS: 切换字号「大」
+    PS->>PS: 草稿.fontScale='large' → 预览即时重绘
+    PS->>CS: updateAppearance → notifyListeners
+    App->>App: 重建 MaterialApp.builder → textScaler = max(1.15, 系统)
+    App-->>UI: 全 App 文字层级放大
+
+    U->>PS: 切换形状「圆润」
+    PS->>PS: 草稿.shapeStyle='round'
+    PS->>CS: updateAppearance
+    App->>AT: build(...) → ShapeTokens(radiusFactor 1.25, shadowFactor 1.20)
+    App-->>UI: 卡片圆角/阴影整体放大
+
+    U->>PS: 关闭「快捷记录」
+    PS->>PS: 草稿.homeModules['quickLog']=false
+    PS->>CS: updateAppearance
+    CS-->>UI: 广播 → HomeScreen 重建 → 快捷记录整块移除
+    Note over UI: 周期卡恒在（cycleCard 不可关）；全关时保留引导卡
+
+    U->>PS: 点「恢复默认设置」
+    PS->>PS: 草稿复位为 4 项默认值（无二次确认）
+    PS->>CS: updateAppearance
+    PS-->>U: SnackBar「已恢复默认设置」
+    Note over PS,CS: 不重排通知（updateAppearance 只落盘+广播）
+
+%% ---------- 4.3 头像选择与资料卡双热区 ----------
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant SS as SettingsScreen
+    participant APS as AvatarPickerScreen
+    participant AV as DefaultAvatarView
+    participant CAT as AvatarCatalog
+    participant ST as StorageService
+    participant CS as CycleService
+
+    U->>SS: 点资料卡头像（56dp 圆形热区）
+    SS->>SS: 不触发「修改昵称」（热区分离）
+    SS->>APS: push(AvatarPickerScreen)
+    APS->>ST: getSettings().avatarId
+    ST-->>APS: null（未选择）
+    APS->>CAT: resolve(null)
+    CAT-->>APS: DefaultAvatarSpec(dawn / 晨曦) 默认头像
+    APS-->>U: 顶部 88dp 大预览 + 3 列 8 项网格
+    U->>APS: 点第 3 个头像「薄荷」
+    APS->>CAT: resolve('mint')
+    CAT-->>APS: spec
+    APS->>APS: setState(选中=薄荷) → 3dp 强调色环 + 16dp 对勾徽标
+    APS->>ST: saveSettings(settings..avatarId='mint')
+    ST-->>APS: 落盘
+    APS->>CS: updateAppearance(settings)
+    CS-->>SS: 广播 → SettingsScreen 的 ListenableBuilder 重建
+    SS-->>U: 资料卡头像即时变为「薄mint」（不必等返回）
+    APS-->>U: SnackBar「已选择「薄荷」」（页面不自动关闭）
+    U->>APS: 点「完成」
+    APS-->>SS: pop
+    Note over SS: 昵称文字区域仍是「修改昵称」热区，行为不变
+
+%% ---------- 4.4 AI 接口页：三级校验 + 撤销授权 ----------
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant AE as AiEndpointScreen
+    participant AI as AIService
+    participant ST as StorageService
+    participant CS as CycleService
+    participant Set as SettingsScreen
+
+    Set->>AE: push(AiEndpointScreen)
+    AE->>AI: hasApiKey / cloudEnabled
+    AI-->>AE: false / false
+    AE-->>U: 状态「未配置 · 完全本地解读」；撤销按钮隐藏
+
+    U->>AE: 打开「联网增强」开关（尚无 Key）
+    AE->>AI: hasApiKey == false
+    AE-->>U: SnackBar「请先填写 API Key（仅保存在系统安全存储）」
+    AE->>AE: 开关回弹（不调用 setCloudEnabled）
+
+    U->>AE: 输入 Key → 点「保存 Key」
+    AE->>AI: saveApiKey(key)
+    AI->>AI: 写 flutter_secure_storage（不进 Hive/备份/PDF）
+    AI-->>AE: hasApiKey = true
+    AE->>AE: 清空输入框（不回显明文），标记「已保存」
+    AE-->>U: SnackBar「Key 已保存到系统安全存储」
+
+    U->>AE: 打开「联网增强」开关
+    AE->>AI: setCloudEnabled(true)
+    AI->>ST: getSettings().aiCloudEnabled = true
+    AI->>CS: updateSettings(settings)
+    CS-->>AI: 落盘 + 广播
+    AE-->>U: 状态「已配置 · 联网增强已开启」
+
+    U->>AE: BaseURL 填「ftp://x」
+    AE->>AE: 校验失败（非 http/https）
+    AE-->>U: SnackBar「BaseURL 需以 http:// 或 https:// 开头」
+    AE->>ST: 不写入，保留原值
+
+    U->>AE: BaseURL 填合法值 → 模型 ID 填空 → 保存
+    AE->>AE: 模型 ID 为空 → 拒绝
+    AE-->>U: SnackBar「请填写模型 ID」
+
+    U->>AE: 填写合法模型 ID → 保存
+    AE->>AI: updateEndpoint(baseUrl, model)
+    AI->>ST: 落盘 aiBaseUrl / aiModel
+    AI-->>AE: 内存态同步
+
+    U->>AE: 点「撤销联网授权并删除 Key」
+    AE->>U: AlertDialog 二次确认
+    U->>AE: 确认
+    AE->>AI: revokeAuthorization()
+    AI->>AI: 关开关 + 删 Key + clearSession + 释放 client
+    AI->>CS: updateSettings(aiCloudEnabled=false)
+    AE->>AE: 清空输入框 + 刷新状态
+    AE-->>U: 状态回「未配置 · 完全本地解读」
+    Note over AE,AI: 本页全程零网络请求；撤销入口为本页唯一
+
+%% ---------- 4.5 底部导航悬空 + AI 悬浮球悬空（组件层级） ----------
+sequenceDiagram
+    autonumber
+    participant MS as MainShell
+    participant BN as BottomNav
+    participant GF as AiGlowFab
+    participant FAB as FloatingActionButton
+    participant P as ColorPalette
+
+    MS->>BN: BottomNav(currentIndex, onTap)
+    BN->>P: AppColors.of(context).rosePrimary / roseAccent / textSecondary
+    P-->>BN: 强调色主色 / 文字变体 / 次要色
+    BN->>BN: Row(5 × Expanded) → 每项 ConstrainedBox(minHeight 56)
+    Note over BN: 无外层 Container：底色/边框/阴影全部删除 → 真悬空
+    BN->>BN: 选中项 AnimatedContainer(200ms, shape=circle, 40dp, 强调色)
+    BN->>BN: 图标 20dp（选中白 / 未选 textSecondary）+ 文字 11dp
+    BN->>BN: Semantics(label, selected) + Tooltip
+    Note over BN: 系统「减少动态」时 duration=0
+
+    MS->>GF: floatingActionButton
+    GF->>P: rosePrimary（图标与光晕同色）
+    GF->>GF: 外层 Container(circle, 透明, BoxShadow 光晕 alpha .22/.32)
+    GF->>FAB: FloatingActionButton(backgroundColor 透明, elevation 0, shape CircleBorder)
+    FAB-->>GF: Icon(auto_awesome_outlined, 22dp, 强调色)
+    Note over GF: 球心像素 = 页面背景（无实心底）；热区仍 56×56

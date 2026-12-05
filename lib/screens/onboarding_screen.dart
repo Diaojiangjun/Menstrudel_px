@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../l10n/l10n.dart';
 import '../services/cycle_service.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/content_frame.dart';
 import 'lock_screen.dart';
 
 /// 首次启动引导：收集周期偏好与提醒设置，随后进入主流程。
@@ -65,131 +67,155 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     await CycleService.instance.updateSettings(settings);
 
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const LockScreen()),
-    );
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => const LockScreen()));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.bgPage,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 28, 22, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(),
-              const SizedBox(height: 22),
-              _buildNameCard(),
-              const SizedBox(height: 14),
-              _buildCard(
-                title: '平均月经周期',
-                hint: '从月经第一天到下次月经前一天',
-                child: _buildSliderRow(
-                  value: _cycleLength,
-                  min: 21,
-                  max: 35,
-                  unit: '天',
-                  onChanged: (v) => setState(() => _cycleLength = v),
-                ),
-              ),
-              const SizedBox(height: 14),
-              _buildCard(
-                title: '平均经期长度',
-                hint: '每次月经持续的天数',
-                child: _buildSliderRow(
-                  value: _periodLength,
-                  min: 3,
-                  max: 8,
-                  unit: '天',
-                  onChanged: (v) => setState(() => _periodLength = v),
-                ),
-              ),
-              const SizedBox(height: 14),
-              _buildCard(
-                title: '身高（可选）',
-                hint: '用于自动计算 BMI，可稍后在设置里修改',
-                child: TextField(
-                  controller: _heightController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(
-                    hintText: '例如 162',
-                    suffixText: 'cm',
-                    filled: true,
-                    fillColor: AppColors.bgMuted,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(16)),
-                      borderSide: BorderSide.none,
+      backgroundColor: AppColors.of(context).bgPage,
+      // 无 AppBar，单独声明状态栏样式，避免深色主题下浅色图标压在浅底上。
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: AppTheme.overlayStyleOf(context),
+        child: SafeArea(
+          child: ContentFrame(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(22, 28, 22, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildHeader(),
+                  const SizedBox(height: 22),
+                  _buildNameCard(),
+                  const SizedBox(height: 14),
+                  _buildCard(
+                    title: tr('平均月经周期'),
+                    hint: tr('从月经第一天到下次月经前一天'),
+                    child: _buildSliderRow(
+                      value: _cycleLength,
+                      min: 21,
+                      max: 35,
+                      unit: tr('天'),
+                      onChanged: (v) => setState(() => _cycleLength = v),
                     ),
-                    contentPadding:
-                        EdgeInsets.symmetric(vertical: 14, horizontal: 16),
                   ),
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              _buildCard(
-                title: '提醒设置',
-                hint: '本地通知，全程离线',
-                child: Column(
-                  children: [
-                    _buildToggle(
-                      icon: Icons.notifications_outlined,
-                      color: AppColors.amber,
-                      bg: const Color(0xFFFFF7EF),
-                      label: '经期提醒',
-                      subtitle: '提前 $_reminderDaysBefore 天通知',
-                      value: _reminderEnabled,
-                      onChanged: (v) => setState(() => _reminderEnabled = v),
+                  const SizedBox(height: 14),
+                  _buildCard(
+                    title: tr('平均经期长度'),
+                    hint: tr('每次月经持续的天数'),
+                    child: _buildSliderRow(
+                      value: _periodLength,
+                      min: 3,
+                      max: 8,
+                      unit: tr('天'),
+                      onChanged: (v) => setState(() => _periodLength = v),
                     ),
-                    if (_reminderEnabled)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8, bottom: 4),
-                        child: _buildSliderRow(
-                          value: _reminderDaysBefore,
-                          min: 1,
-                          max: 7,
-                          unit: '天',
-                          onChanged: (v) =>
-                              setState(() => _reminderDaysBefore = v),
+                  ),
+                  const SizedBox(height: 14),
+                  _buildCard(
+                    title: tr('身高（可选）'),
+                    hint: tr('用于自动计算 BMI，可稍后在设置里修改'),
+                    child: TextField(
+                      controller: _heightController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(
+                        hintText: tr('例如 162'),
+                        suffixText: 'cm',
+                        filled: true,
+                        fillColor: AppColors.of(context).bgMuted,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(16)),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: EdgeInsets.symmetric(
+                          vertical: 14,
+                          horizontal: 16,
                         ),
                       ),
-                    const Divider(height: 18, color: AppColors.borderSubtle),
-                    _buildToggle(
-                      icon: Icons.favorite_outline,
-                      color: AppColors.lavender,
-                      bg: const Color(0xFFF5F1F8),
-                      label: '易孕期提醒',
-                      subtitle: '易孕期开始时提醒',
-                      value: _fertilityEnabled,
-                      onChanged: (v) => setState(() => _fertilityEnabled = v),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.of(context).textPrimary,
+                      ),
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 14),
+                  _buildCard(
+                    title: tr('提醒设置'),
+                    hint: tr('本地通知，全程离线'),
+                    child: Column(
+                      children: [
+                        _buildToggle(
+                          icon: Icons.notifications_outlined,
+                          color: AppColors.amber,
+                          bg: AppColors.softBackground(
+                            context,
+                            const Color(0xFFFFF7EF),
+                          ),
+                          label: tr('经期提醒'),
+                          subtitle: tr('提前 {n} 天通知', {
+                            'n': _reminderDaysBefore,
+                          }),
+                          value: _reminderEnabled,
+                          onChanged: (v) =>
+                              setState(() => _reminderEnabled = v),
+                        ),
+                        if (_reminderEnabled)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 4),
+                            child: _buildSliderRow(
+                              value: _reminderDaysBefore,
+                              min: 1,
+                              max: 7,
+                              unit: tr('天'),
+                              onChanged: (v) =>
+                                  setState(() => _reminderDaysBefore = v),
+                            ),
+                          ),
+                        Divider(
+                          height: 18,
+                          color: AppColors.of(context).borderSubtle,
+                        ),
+                        _buildToggle(
+                          icon: Icons.favorite_outline,
+                          color: AppColors.lavender,
+                          bg: AppColors.softBackground(
+                            context,
+                            const Color(0xFFF5F1F8),
+                          ),
+                          label: tr('易孕期提醒'),
+                          subtitle: tr('易孕期开始时提醒'),
+                          value: _fertilityEnabled,
+                          onChanged: (v) =>
+                              setState(() => _fertilityEnabled = v),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _finish,
+                      child: Text(tr('开始使用')),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Center(
+                    child: Text(
+                      tr('无账号 · 无联网 · 数据不上传'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.of(context).textTertiary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _finish,
-                  child: const Text('开始使用'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              const Center(
-                child: Text(
-                  '无账号 · 无联网 · 数据不上传',
-                  style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -206,7 +232,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
             gradient: const LinearGradient(
-              colors: [Color(0xFFF58CA5), AppColors.rosePrimary, AppColors.roseDeep],
+              colors: [
+                Color(0xFFF58CA5),
+                AppColors.rosePrimary,
+                AppColors.roseDeep,
+              ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -216,20 +246,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        const Text(
-          '欢迎使用 知序',
+        Text(
+          tr('欢迎使用 知序'),
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 24,
             fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
+            color: AppColors.of(context).textPrimary,
           ),
         ),
         const SizedBox(height: 4),
-        const Text(
-          '先告诉 知序 一些你的周期习惯，我们会更懂你',
+        Text(
+          tr('先告诉 知序 一些你的周期习惯，我们会更懂你'),
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          style: TextStyle(
+            fontSize: 13,
+            color: AppColors.of(context).textSecondary,
+          ),
         ),
       ],
     );
@@ -240,21 +273,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.bgCard,
+        color: AppColors.of(context).bgCard,
         borderRadius: BorderRadius.circular(24),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('怎么称呼你？',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              )),
+          Text(
+            tr('怎么称呼你？'),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppColors.of(context).textPrimary,
+            ),
+          ),
           const SizedBox(height: 2),
-          const Text('用于首页问候，仅保存在本机',
-              style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          Text(
+            tr('用于首页问候，仅保存在本机'),
+            style: TextStyle(
+              fontSize: 12,
+              color: AppColors.of(context).textSecondary,
+            ),
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _usernameController,
@@ -262,21 +302,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             maxLength: 12,
             decoration: InputDecoration(
               counterText: '',
-              hintText: '例如：小雅 / 可可',
-              hintStyle: const TextStyle(color: AppColors.textTertiary),
+              hintText: tr('例如：小雅 / 可可'),
+              hintStyle: TextStyle(color: AppColors.of(context).textTertiary),
               filled: true,
-              fillColor: AppColors.bgMuted,
+              fillColor: AppColors.of(context).bgMuted,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
                 borderSide: BorderSide.none,
               ),
-              contentPadding:
-                  const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+              contentPadding: const EdgeInsets.symmetric(
+                vertical: 14,
+                horizontal: 16,
+              ),
             ),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
+              color: AppColors.of(context).textPrimary,
             ),
           ),
         ],
@@ -293,21 +335,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.bgCard,
+        color: AppColors.of(context).bgCard,
         borderRadius: BorderRadius.circular(24),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              )),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppColors.of(context).textPrimary,
+            ),
+          ),
           const SizedBox(height: 2),
-          Text(hint,
-              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          Text(
+            hint,
+            style: TextStyle(
+              fontSize: 12,
+              color: AppColors.of(context).textSecondary,
+            ),
+          ),
           const SizedBox(height: 12),
           child,
         ],
@@ -331,7 +380,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             max: max.toDouble(),
             divisions: max - min,
             activeColor: AppColors.rosePrimary,
-            inactiveColor: AppColors.roseSoft,
+            inactiveColor: AppColors.of(context).roseSoft,
             label: '$value$unit',
             onChanged: (v) => onChanged(v.round()),
           ),
@@ -340,15 +389,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: AppColors.roseSoft,
+            color: AppColors.of(context).roseSoft,
             borderRadius: BorderRadius.circular(100),
           ),
           child: Text(
             '$value$unit',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: AppColors.roseDeep,
+              color: AppColors.of(context).roseAccent,
             ),
           ),
         ),
@@ -370,7 +419,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         Container(
           width: 36,
           height: 36,
-          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+          ),
           child: Icon(icon, color: color, size: 18),
         ),
         const SizedBox(width: 12),
@@ -378,14 +430,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  )),
-              Text(subtitle,
-                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.of(context).textPrimary,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.of(context).textSecondary,
+                ),
+              ),
             ],
           ),
         ),

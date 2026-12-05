@@ -1,7 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:path_provider/path_provider.dart';
+
+import '../l10n/l10n.dart';
 import '../models/cycle_models.dart';
+import '../utils/pin_hasher.dart';
 
 /// 本地 CSV / JSON 备份与恢复（完全离线，不联网）。
 ///
@@ -13,6 +18,13 @@ class ExportService {
 
   /// 备份格式版本；恢复时拒绝高于此版本的备份。
   static const int currentSchemaVersion = 2;
+
+  /// 加密备份格式标识与版本。
+  static const String encryptedFormat = 'zhixu-encrypted-backup';
+  static const int encryptedVersion = 1;
+  static const String encryptedExtension = 'zhixu';
+
+  static final AesGcm _aesGcm = AesGcm.with256bits();
 
   static Future<Directory> _exportsDir() async {
     final base =
@@ -32,13 +44,18 @@ class ExportService {
     final file = File('${dir.path}/zhixu_$stamp.csv');
 
     final buffer = StringBuffer();
-    buffer.writeln('date,flow,pain,moods,symptoms,weight,note');
+    buffer.writeln(
+      'date,flow,pain,moods,symptoms,weight,note,clots,bbt,sleep,cervicalMucus,lhTest,symptomIntensity',
+    );
     // 按日期排序，保证可读性
     final sorted = List<DailyLog>.from(logs)
       ..sort((a, b) => a.date.compareTo(b.date));
     for (final log in sorted) {
       final moods = log.moods.join(';');
       final symptoms = log.symptoms.join(';');
+      final intensity = log.symptomIntensity.entries
+          .map((e) => '${e.key}:${e.value}')
+          .join(';');
       buffer.writeln(
         [
           log.date.toIso8601String().split('T').first,
@@ -48,6 +65,12 @@ class ExportService {
           _escape(symptoms),
           log.weight?.toString() ?? '',
           _escape(log.note ?? ''),
+          log.clots ? 1 : 0,
+          log.bbt?.toString() ?? '',
+          log.sleepHours?.toString() ?? '',
+          log.cervicalMucus?.intValue.toString() ?? '',
+          log.lhTest?.intValue.toString() ?? '',
+          _escape(intensity),
         ].join(','),
       );
     }
@@ -103,6 +126,40 @@ class ExportService {
         final weightRaw = fields.length > 5 ? fields[5].trim() : '';
         final weight = weightRaw.isEmpty ? null : double.tryParse(weightRaw);
         final noteRaw = fields.length > 6 ? fields[6] : '';
+        // 新增列：旧版 CSV 没有这些列时全部回落默认值。
+        final clots = fields.length > 7 && fields[7].trim() == '1';
+        final bbtRaw = fields.length > 8 ? fields[8].trim() : '';
+        final bbt = bbtRaw.isEmpty ? null : double.tryParse(bbtRaw);
+        final sleepRaw = fields.length > 9 ? fields[9].trim() : '';
+        final sleepHours = sleepRaw.isEmpty ? null : double.tryParse(sleepRaw);
+        final mucusIndex = fields.length > 10
+            ? int.tryParse(fields[10].trim())
+            : null;
+        final mucus =
+            mucusIndex != null &&
+                mucusIndex >= 0 &&
+                mucusIndex < CervicalMucus.values.length
+            ? CervicalMucus.values[mucusIndex]
+            : null;
+        final lhIndex = fields.length > 11
+            ? int.tryParse(fields[11].trim())
+            : null;
+        final lh =
+            lhIndex != null && lhIndex >= 0 && lhIndex < LhTest.values.length
+            ? LhTest.values[lhIndex]
+            : null;
+        // 症状强度列：label:level;label:level；旧文件缺列时为空。
+        final intensityRaw = fields.length > 12 ? fields[12] : '';
+        final intensity = <String, int>{};
+        for (final part in intensityRaw.split(';')) {
+          final sep = part.lastIndexOf(':');
+          if (sep <= 0) continue;
+          final label = part.substring(0, sep).trim();
+          final level = int.tryParse(part.substring(sep + 1).trim());
+          if (label.isNotEmpty && level != null) {
+            intensity[label] = level.clamp(0, 3);
+          }
+        }
         logs.add(
           DailyLog(
             date: date,
@@ -110,8 +167,14 @@ class ExportService {
             painLevel: pain,
             moods: moods,
             symptoms: symptoms,
+            symptomIntensity: intensity,
             weight: weight,
             note: noteRaw.isEmpty ? null : noteRaw,
+            clots: clots,
+            bbt: bbt,
+            sleepHours: sleepHours,
+            cervicalMucus: mucus,
+            lhTest: lh,
           ),
         );
       } catch (_) {
@@ -125,17 +188,29 @@ class ExportService {
   /// 导出完整备份（记录 + 偏好设置）为 JSON，返回生成的文件对象。
   ///
   /// [prefix] 用于区分普通备份与恢复前的自动备份（`pre_restore`）。
+  /// [dir] 仅供测试注入；生产写入应用导出目录。
   static Future<File> exportBackup(
     List<DailyLog> logs,
     CycleSettings settings, {
     String prefix = 'zhixu_backup',
+    Directory? dir,
   }) async {
-    final dir = await _exportsDir();
+    final targetDir = dir ?? await _exportsDir();
     final now = DateTime.now();
     final stamp =
         '${now.year}${_pad(now.month)}${_pad(now.day)}_${_pad(now.hour)}${_pad(now.minute)}${_pad(now.second)}';
-    final file = File('${dir.path}/${prefix}_$stamp.json');
-    // PIN 凭据属于设备安全存储，不写入备份文件。
+    final file = File('${targetDir.path}/${prefix}_$stamp.json');
+    final payload = _backupPayload(logs, settings, now);
+    await file.writeAsString(jsonEncode(payload), encoding: utf8);
+    return file;
+  }
+
+  /// 备份内容：记录 + 设置（剔除 PIN 凭据，凭据只存在系统安全存储）。
+  static Map<String, dynamic> _backupPayload(
+    List<DailyLog> logs,
+    CycleSettings settings,
+    DateTime now,
+  ) {
     final settingsJson = settings.toJson()
       ..remove('pinConfigured')
       ..remove('pinCode')
@@ -144,7 +219,7 @@ class ExportService {
       ..remove('pinVersion')
       ..remove('pinFailedAttempts')
       ..remove('pinLockedUntilEpochMs');
-    final payload = {
+    return <String, dynamic>{
       'app': '知序',
       'version': 1,
       'schemaVersion': currentSchemaVersion,
@@ -152,7 +227,45 @@ class ExportService {
       'settings': settingsJson,
       'logs': logs.map((l) => l.toJson()).toList(),
     };
-    await file.writeAsString(jsonEncode(payload), encoding: utf8);
+  }
+
+  /// 导出加密备份（AES-GCM + 用户密码，PBKDF2-HMAC-SHA256 派生密钥）。
+  ///
+  /// 文件扩展名 `.zhixu`；恢复时必须提供同一密码，密码不落盘。
+  static Future<File> exportEncryptedBackup(
+    List<DailyLog> logs,
+    CycleSettings settings,
+    String password, {
+    String prefix = 'zhixu_backup_enc',
+    Directory? dir,
+  }) async {
+    if (password.isEmpty) {
+      throw ArgumentError.value(password, 'password', tr('备份密码不能为空'));
+    }
+    final targetDir = dir ?? await _exportsDir();
+    final now = DateTime.now();
+    final stamp =
+        '${now.year}${_pad(now.month)}${_pad(now.day)}_${_pad(now.hour)}${_pad(now.minute)}${_pad(now.second)}';
+    final file = File('${targetDir.path}/${prefix}_$stamp.$encryptedExtension');
+
+    final salt = generatePinSalt();
+    final key = SecretKey(await derivePinHash(password, salt));
+    final nonce = generatePinSalt(length: 12);
+    final clear = utf8.encode(jsonEncode(_backupPayload(logs, settings, now)));
+    final box = await _aesGcm.encrypt(clear, secretKey: key, nonce: nonce);
+
+    final envelope = <String, dynamic>{
+      'format': encryptedFormat,
+      'version': encryptedVersion,
+      'kdf': 'pbkdf2-hmac-sha256',
+      'iterations': pinHashIterations,
+      'salt': base64Encode(salt),
+      'nonce': base64Encode(box.nonce),
+      'cipherText': base64Encode(box.cipherText),
+      'mac': base64Encode(box.mac.bytes),
+      'exportedAt': now.toIso8601String(),
+    };
+    await file.writeAsString(jsonEncode(envelope), encoding: utf8);
     return file;
   }
 
@@ -170,6 +283,20 @@ class ExportService {
     return files;
   }
 
+  /// 列出所有加密备份（`.zhixu`，按修改时间倒序）。
+  static Future<List<File>> listEncryptedBackups() async {
+    final dir = await _exportsDir();
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.$encryptedExtension'))
+        .toList();
+    files.sort(
+      (a, b) => b.statSync().modified.compareTo(a.statSync().modified),
+    );
+    return files;
+  }
+
   /// 从 JSON 备份解析出 (设置, 日志列表)。
   ///
   /// 先完整校验再返回；任何一条记录或设置不合法都会抛出 [FormatException]，
@@ -180,15 +307,106 @@ class ExportService {
     try {
       decoded = jsonDecode(content);
     } catch (e) {
-      throw FormatException('备份文件不是有效的 JSON：$e');
+      throw FormatException(tr('备份文件不是有效的 JSON：{error}', {'error': e}));
     }
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('备份文件格式不正确');
+      throw FormatException(tr('备份文件格式不正确'));
+    }
+    return _decodeBackup(decoded);
+  }
+
+  /// 解密并解析加密备份（`.zhixu`）。
+  ///
+  /// 密码错误 / 文件被篡改会抛出 [FormatException]，不会写入任何数据。
+  static Future<(CycleSettings, List<DailyLog>)> importEncryptedBackup(
+    File file,
+    String password,
+  ) async {
+    if (password.isEmpty) {
+      throw FormatException(tr('请输入备份密码'));
+    }
+    final content = await file.readAsString(encoding: utf8);
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(content);
+    } catch (e) {
+      throw FormatException(tr('加密备份不是有效的 JSON：{error}', {'error': e}));
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw FormatException(tr('加密备份格式不正确'));
+    }
+    if (decoded['format'] != encryptedFormat) {
+      throw FormatException(tr('不是知序加密备份文件'));
+    }
+    final version = (decoded['version'] as num?)?.toInt() ?? encryptedVersion;
+    if (version > encryptedVersion) {
+      throw FormatException(
+        tr('加密备份版本过新（{version}），请升级 App 后再恢复', {
+          'version': version,
+        }),
+      );
     }
 
+    final saltRaw = decoded['salt'];
+    final nonceRaw = decoded['nonce'];
+    final cipherRaw = decoded['cipherText'];
+    final macRaw = decoded['mac'];
+    if (saltRaw is! String ||
+        nonceRaw is! String ||
+        cipherRaw is! String ||
+        macRaw is! String) {
+      throw FormatException(tr('加密备份缺少必要字段'));
+    }
+
+    final List<int> salt;
+    final List<int> nonce;
+    final List<int> cipher;
+    final List<int> mac;
+    try {
+      salt = base64Decode(saltRaw);
+      nonce = base64Decode(nonceRaw);
+      cipher = base64Decode(cipherRaw);
+      mac = base64Decode(macRaw);
+    } catch (_) {
+      throw FormatException(tr('加密备份字段损坏'));
+    }
+    final iterations =
+        (decoded['iterations'] as num?)?.toInt() ?? pinHashIterations;
+
+    final List<int> clear;
+    try {
+      final key = SecretKey(
+        await derivePinHash(password, salt, iterations: iterations),
+      );
+      clear = await _aesGcm.decrypt(
+        SecretBox(cipher, nonce: nonce, mac: Mac(mac)),
+        secretKey: key,
+      );
+    } on SecretBoxAuthenticationError {
+      throw FormatException(tr('密码错误或备份文件已损坏'));
+    } catch (e) {
+      throw FormatException(tr('备份解密失败：{error}', {'error': e}));
+    }
+
+    dynamic payload;
+    try {
+      payload = jsonDecode(utf8.decode(clear));
+    } catch (e) {
+      throw FormatException(tr('备份内容格式不正确：{error}', {'error': e}));
+    }
+    if (payload is! Map<String, dynamic>) {
+      throw FormatException(tr('备份内容格式不正确'));
+    }
+    return _decodeBackup(payload);
+  }
+
+  /// 校验并解析备份 payload（明文与加密备份共用）。
+  static (CycleSettings, List<DailyLog>) _decodeBackup(
+    Map<String, dynamic> decoded,
+  ) {
     final app = decoded['app'];
     if (app != null && app != '知序') {
-      throw const FormatException('不是知序的备份文件');
+      throw FormatException(tr('不是知序的备份文件'));
     }
 
     final rawSchema = decoded['schemaVersion'] ?? decoded['version'] ?? 1;
@@ -196,34 +414,40 @@ class ExportService {
         ? rawSchema.toInt()
         : int.tryParse('$rawSchema') ?? 1;
     if (schemaVersion > currentSchemaVersion) {
-      throw FormatException('备份版本过新（$schemaVersion），请升级 App 后再恢复');
+      throw FormatException(
+        tr('备份版本过新（{version}），请升级 App 后再恢复', {
+          'version': schemaVersion,
+        }),
+      );
     }
 
     final rawSettings = decoded['settings'];
     if (rawSettings is! Map<String, dynamic>) {
-      throw const FormatException('备份缺少有效的设置数据');
+      throw FormatException(tr('备份缺少有效的设置数据'));
     }
     final CycleSettings settings;
     try {
       settings = CycleSettings.fromJson(rawSettings);
     } catch (e) {
-      throw FormatException('设置数据解析失败：$e');
+      throw FormatException(tr('设置数据解析失败：{error}', {'error': e}));
     }
 
     final rawLogs = decoded['logs'];
     if (rawLogs is! List) {
-      throw const FormatException('备份缺少记录列表');
+      throw FormatException(tr('备份缺少记录列表'));
     }
     final logs = <DailyLog>[];
     for (var i = 0; i < rawLogs.length; i++) {
       final raw = rawLogs[i];
       if (raw is! Map<String, dynamic>) {
-        throw FormatException('第 ${i + 1} 条记录格式不正确');
+        throw FormatException(tr('第 {n} 条记录格式不正确', {'n': i + 1}));
       }
       try {
         logs.add(DailyLog.fromJson(raw));
       } catch (e) {
-        throw FormatException('第 ${i + 1} 条记录解析失败：$e');
+        throw FormatException(
+          tr('第 {n} 条记录解析失败：{error}', {'n': i + 1, 'error': e}),
+        );
       }
     }
     return (settings, logs);

@@ -4,17 +4,17 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:menstrudel/services/auth_service.dart';
-import 'package:menstrudel/services/hive_key_store.dart';
 import 'package:menstrudel/services/pin_credential_store.dart';
 import 'package:menstrudel/services/storage_service.dart';
 
-import 'support/fake_secure_storage.dart';
+import 'support/test_hive.dart';
 
 /// 复刻 2026-08 版（提交 356f964）的落盘状态：
 /// Hive 用**未加密**的 `dailyLogs` / `settings` 两个 Box，
 /// PIN 以**明文**存放在 settings 里，Hive 无加密密钥概念。
 Future<void> _writeLegacyAugustState(String dir) async {
-  Hive.init(dir);
+  // Hive 的**唯一一次** init 由此处发起（统一走共享 helper，QA 报告 Q5）。
+  TestHive.initPath(Directory(dir));
   final logs = await Hive.openBox<String>('dailyLogs');
   final settings = await Hive.openBox<String>('settings');
 
@@ -48,10 +48,11 @@ Future<void> _writeLegacyAugustState(String dir) async {
 
 void main() {
   test('8月明文版升级：旧 Box 迁移进加密 Box，旧 PIN 仍可解锁，数据不丢', () async {
-    final dir = Directory.systemTemp.createTempSync('zhixu_upgrade').path;
+    final dir = (await TestHive.createTempDir('zhixu_upgrade')).path;
     addTearDown(() async {
+      StorageService.debugReset();
       await Hive.close();
-      HiveKeyStore.debugInstance = null;
+      TestHive.resetKeyStore();
       if (Directory(dir).existsSync()) {
         Directory(dir).deleteSync(recursive: true);
       }
@@ -61,12 +62,8 @@ void main() {
     await _writeLegacyAugustState(dir);
 
     // ── 升级后：12 月版启动流程 ───────────────────────────────
-    final secure = FakeSecureStorage();
-    HiveKeyStore.debugInstance = HiveKeyStore(
-      storage: secure,
-      credentials: SecurePinCredentialStore(storage: secure),
-      iterations: 1000,
-    );
+    // 密钥存储注入统一走共享 helper（QA 报告 Q5）。
+    final secure = TestHive.installKeyStore();
     final auth = AuthService(
       storage: StorageService(),
       credentialStore: SecurePinCredentialStore(storage: secure),

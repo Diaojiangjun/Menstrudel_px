@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import '../l10n/l10n.dart';
 import '../theme/app_theme.dart';
+import '../widgets/content_frame.dart';
 
 class HealthTipsScreen extends StatelessWidget {
   const HealthTipsScreen({super.key});
@@ -46,27 +48,31 @@ class HealthTipsScreen extends StatelessWidget {
     ];
 
     return Scaffold(
-      backgroundColor: AppColors.bgPage,
+      backgroundColor: AppColors.of(context).bgPage,
       appBar: AppBar(
-        title: const Text('女生注意事项'),
-        backgroundColor: AppColors.bgPage,
+        title: Text(tr('女生注意事项')),
+        backgroundColor: AppColors.of(context).bgPage,
         elevation: 0,
         scrolledUnderElevation: 0,
-        foregroundColor: AppColors.textPrimary,
+        foregroundColor: AppColors.of(context).textPrimary,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ...tips.map((tip) => Container(
+        child: ContentFrame(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ...tips.map(
+                  (tip) => Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: AppColors.bgCard,
+                      color: AppColors.of(context).bgCard,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppColors.borderSubtle),
+                      border: Border.all(
+                        color: AppColors.of(context).borderSubtle,
+                      ),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -86,20 +92,20 @@ class HealthTipsScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                tip.$1,
-                                style: const TextStyle(
+                                tr(tip.$1),
+                                style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
-                                  color: AppColors.textPrimary,
+                                  color: AppColors.of(context).textPrimary,
                                 ),
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                tip.$2,
-                                style: const TextStyle(
+                                tr(tip.$2),
+                                style: TextStyle(
                                   fontSize: 13,
                                   height: 1.5,
-                                  color: AppColors.textSecondary,
+                                  color: AppColors.of(context).textSecondary,
                                 ),
                               ),
                             ],
@@ -107,16 +113,18 @@ class HealthTipsScreen extends StatelessWidget {
                         ),
                       ],
                     ),
-                  )),
-              const SizedBox(height: 8),
-              const Text(
-                '科普内容仅供了解，不构成医疗建议；如有不适请就医。',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textTertiary,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  tr('科普内容仅供了解，不构成医疗建议；如有不适请就医。'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.of(context).textTertiary,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -1,0 +1,146 @@
+%% ===== 图 1：App 启动与主题初始化 =====
+sequenceDiagram
+    autonumber
+    participant OS as 系统
+    participant M as main()
+    participant KS as HiveKeyStore
+    participant CS as CycleService
+    participant SS as StorageService
+    participant AT as AppTheme
+    participant App as ZhixuApp
+
+    OS->>M: 启动
+    M->>M: WidgetsFlutterBinding.ensureInitialized()
+    M->>KS: resolveUnlockMode()
+    alt 已配置 PIN (mode=pin)
+        M->>App: runApp(ZhixuStartupApp)
+        App->>SS: getSettings() → themeMode (Hive 未开时返回默认 system)
+        App->>AT: themeModeOf(settings)
+        App->>App: MaterialApp(theme:light, darkTheme:dark, themeMode)
+        Note over App,KS: 输入 PIN → unlockWithPin → DEK
+        App->>CS: init()
+        CS->>SS: init(dataKey) → Hive.openBox
+        CS->>CS: refresh() → _computePredictions(含增强)
+        App->>M: runApp(ZhixuApp(startupUnlocked:true))
+    else 无 PIN (mode=device)
+        M->>KS: unlockWithDevice() → DEK
+        M->>CS: init()
+        CS->>SS: init(dataKey) → Hive.openBox
+        CS->>CS: refresh() → 派生数据(含增强预测/症状趋势)
+        M->>App: runApp(ZhixuApp())
+    end
+    App->>AT: themeModeOf(StorageService.getSettings())
+    App->>App: MaterialApp(darkTheme:AppTheme.dark, themeMode)
+    App->>App: 按 onboardingDone/hasPin 选首页
+    Note over App: ZhixuApp 包 ListenableBuilder(CycleService)，主题切换即时生效
+
+%% ===== 图 2：AI 问答：授权 → 脱敏 → 预览 → 请求 → 降级 =====
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant AI as AiAdvisorScreen
+    participant SV as AIService
+    participant PB as AiPayloadBuilder
+    participant CS as CycleService
+    participant CSheet as AiConsentSheet
+    participant Store as AiCredentialStore
+    participant LLM as OpenAiCompatClient
+    participant LI as LocalInsight
+
+    U->>AI: 输入问题并发送
+    AI->>SV: ask(question, confirmed:false)
+    SV->>SV: 读取 cloudEnabled (开关 && Key)
+    alt 未授权 / 无 Key (默认路径)
+        SV->>CS: 读取派生快照
+        SV->>LI: answer(snapshot, question)
+        LI-->>SV: 本地解读文本
+        SV-->>AI: AiResult(source:local, disclaimer)
+        AI-->>U: 显示本地答案 (零网络请求)
+    else 已授权
+        SV->>CS: 读取派生快照
+        SV->>PB: build(snapshot, question) → 脱敏 payload
+        SV-->>AI: 返回 preview(payload)
+        AI->>CSheet: 展示「本次将发送的数据」+ 授权说明
+        U->>CSheet: 二次确认 或 取消
+        alt 取消
+            CSheet-->>AI: cancelled
+            SV->>LI: answer(...) 本地回退
+            SV-->>AI: AiResult(local)
+        else 确认
+            CSheet-->>AI: confirmed
+            AI->>SV: ask(question, confirmed:true)
+            SV->>Store: readKey()
+            SV->>LLM: chat(payload, key)
+            alt 调用成功
+                LLM-->>SV: 回答文本
+                SV->>SV: 写入内存会话(不落盘)
+                SV-->>AI: AiResult(source:cloud, disclaimer)
+            else 无网络/401/超时/解析失败
+                LLM-->>SV: 抛 LlmException
+                SV->>SV: catch → degradedReason
+                SV->>LI: answer(...) 优雅降级
+                LI-->>SV: 本地解读
+                SV-->>AI: AiResult(local, degradedReason)
+            end
+        end
+    end
+    AI-->>U: 显示答案 + 免责声明
+    U->>AI: 退出页面
+    AI->>SV: clearSession() → 内存会话清空
+
+%% ===== 图 3：预测增强数据流 =====
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant LS as LogScreen
+    participant CS as CycleService
+    participant SS as StorageService
+    participant PP as PeriodPredictor
+    participant ST as SymptomTrendBuilder
+    participant UI as Home/Insights
+
+    U->>LS: 保存记录
+    LS->>CS: saveLog(DailyLog)
+    CS->>SS: saveLog() → Hive
+    CS->>CS: refresh()
+    CS->>CS: _derivePeriods() → Period 列表
+    CS->>CS: _computePredictions()
+    CS->>PP: estimateNextPeriod(recent, now) (旧字段, 保留)
+    CS->>PP: estimateNextPeriodEnhanced(recent, now)
+    PP->>PP: IQR 过滤异常 → 近期加权中位数 → 区间/置信度
+    PP-->>CS: EnhancedPredictionResult (失败则 null, 静默)
+    CS->>ST: build(symptomPhaseStats())
+    ST-->>CS: List~SymptomTrendHint~ (历史高发阶段 + 免责声明)
+    CS-->>UI: notifyListeners()
+    UI->>CS: 读取 enhancedPrediction / symptomTrend()
+    UI-->>U: 展示"预计 X 日(区间 ±N 天, 依据最近 K 次)"+趋势提示
+    Note over CS: enhancedPrediction 为 null 时 UI 回退旧 prediction / 空态
+
+%% ===== 图 4：报告导出增强（就医摘要 + 分享） =====
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant Set as SettingsScreen
+    participant RS as ReportService
+    participant Bundle as rootBundle
+    participant CS as CycleService
+    participant FS as 文件系统
+    participant PR as Printing
+
+    U->>Set: 选择范围(近3周期/近6月/全部)并导出
+    Set->>RS: buildPdfBytes(range) / sharePdf(range)
+    RS->>Bundle: load(NotoSansSC-Regular.ttf)
+    RS->>CS: 读取周期概览/症状情绪频率/异常/时间范围统计
+    RS->>RS: buildMedicalSummary() 结构化区块
+    RS->>RS: A4 白底 PDF(恒浅色, 不读 themeMode)
+    RS->>RS: 断言: PDF 文本无 PIN/凭据/API Key/昵称原文
+    alt sharePdf
+        RS->>FS: saveReportToFile(range) 落盘(兜底)
+        RS->>PR: sharePdf(path)
+        PR-->>U: 系统分享目标
+        Note over PR,FS: 无分享目标时回退 SnackBar 显示路径
+    else 仅保存
+        RS->>FS: 写入 Documents/luna/menstrudel/*.pdf
+        FS-->>Set: 绝对路径
+        Set-->>U: SnackBar(打开/路径)
+    end

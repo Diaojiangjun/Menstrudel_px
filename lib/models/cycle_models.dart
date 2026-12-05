@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../utils/ai_payload_builder.dart';
+import 'personalization.dart';
 
 /// 流量强度：无 / 点滴 / 量少 / 中等 / 量多。
 /// 参考 Menstrudel 的 FlowRate 枚举，颜色与文案改为本 App 的中文体系。
@@ -102,6 +104,49 @@ enum PainLevel {
   }
 }
 
+/// 宫颈粘液性状（备孕观察项，可选）。
+enum CervicalMucus {
+  dry,
+  sticky,
+  creamy,
+  eggWhite;
+
+  String get label {
+    switch (this) {
+      case CervicalMucus.dry:
+        return '干爽';
+      case CervicalMucus.sticky:
+        return '粘稠';
+      case CervicalMucus.creamy:
+        return '乳状';
+      case CervicalMucus.eggWhite:
+        return '蛋清样';
+    }
+  }
+
+  int get intValue => index;
+}
+
+/// 排卵试纸结果（可选）。
+enum LhTest {
+  negative,
+  positive,
+  peak;
+
+  String get label {
+    switch (this) {
+      case LhTest.negative:
+        return '阴性';
+      case LhTest.positive:
+        return '阳性';
+      case LhTest.peak:
+        return '强阳';
+    }
+  }
+
+  int get intValue => index;
+}
+
 /// 情绪标签。
 enum Mood {
   calm,
@@ -157,6 +202,8 @@ enum Mood {
 }
 
 /// 身体症状（可多选）。
+///
+/// 新增项一律**追加在末尾**：旧数据可能存枚举下标，插队会导致历史记录错位。
 enum Symptom {
   breastTenderness, // 乳房胀痛
   headache, // 头痛
@@ -167,7 +214,14 @@ enum Symptom {
   cravings, // 食欲增加
   backache, // 腰酸
   dizziness, // 头晕
-  nausea; // 恶心
+  nausea, // 恶心
+  abdominalPain, // 腹痛
+  jointPain, // 关节痛
+  diarrhea, // 腹泻
+  constipation, // 便秘
+  hotFlash, // 潮热
+  palpitations, // 心悸
+  edema; // 水肿
 
   String get label {
     switch (this) {
@@ -191,6 +245,20 @@ enum Symptom {
         return '头晕';
       case Symptom.nausea:
         return '恶心';
+      case Symptom.abdominalPain:
+        return '腹痛';
+      case Symptom.jointPain:
+        return '关节痛';
+      case Symptom.diarrhea:
+        return '腹泻';
+      case Symptom.constipation:
+        return '便秘';
+      case Symptom.hotFlash:
+        return '潮热';
+      case Symptom.palpitations:
+        return '心悸';
+      case Symptom.edema:
+        return '水肿';
     }
   }
 
@@ -216,6 +284,20 @@ enum Symptom {
         return const Color(0xFF9FB8A6);
       case Symptom.nausea:
         return const Color(0xFFE08A5D);
+      case Symptom.abdominalPain:
+        return const Color(0xFFD96A8A);
+      case Symptom.jointPain:
+        return const Color(0xFFA98BC9);
+      case Symptom.diarrhea:
+        return const Color(0xFFE0A15D);
+      case Symptom.constipation:
+        return const Color(0xFF8FA6C9);
+      case Symptom.hotFlash:
+        return const Color(0xFFE5775D);
+      case Symptom.palpitations:
+        return const Color(0xFFC06A9B);
+      case Symptom.edema:
+        return const Color(0xFF7FA8B5);
     }
   }
 }
@@ -257,6 +339,20 @@ Color _deriveTagColor(String key) {
     if (s.label == key) return (s.label, s.color);
   }
   return (key, _deriveTagColor(key));
+}
+
+/// 症状强度文案：0 无 / 1 轻 / 2 中 / 3 重。
+String symptomIntensityLabel(int value) {
+  switch (value.clamp(0, 3)) {
+    case 0:
+      return '无';
+    case 1:
+      return '轻';
+    case 2:
+      return '中';
+    default:
+      return '重';
+  }
 }
 
 /// 兼容旧版（存枚举 index）与新版（存标签文本）的标签列表解析。
@@ -349,6 +445,50 @@ class Period {
   }
 }
 
+/// 使用模式：普通周期管理 / 备孕 / 避孕。
+///
+/// 同一套数据、三种视角；切换只影响首页与洞察的展示，不隐藏历史记录。
+enum AppMode {
+  normal,
+  tryingToConceive,
+  avoidingPregnancy;
+
+  /// 中文名称。
+  String get label {
+    switch (this) {
+      case AppMode.normal:
+        return '普通';
+      case AppMode.tryingToConceive:
+        return '备孕';
+      case AppMode.avoidingPregnancy:
+        return '避孕';
+    }
+  }
+
+  /// 一行说明（设置页副标题）。
+  String get description {
+    switch (this) {
+      case AppMode.normal:
+        return '只做周期管理与记录';
+      case AppMode.tryingToConceive:
+        return '高亮易孕窗口与排卵日，建议配合基础体温 / 排卵试纸';
+      case AppMode.avoidingPregnancy:
+        return '仅展示风险评估，不能替代任何避孕手段';
+    }
+  }
+
+  /// 解析设置中的字符串键；未知值回落 [normal]，不抛异常。
+  static AppMode parse(String? key) {
+    for (final mode in AppMode.values) {
+      if (mode.name == key) return mode;
+    }
+    return AppMode.normal;
+  }
+}
+
+/// 避孕模式强制免责声明（首页 / 洞察 / 设置页共用同一文案）。
+const String avoidingModeDisclaimer = '安全期避孕失败率较高，本预测不能替代任何避孕手段。';
+
 /// 一天的日志记录。流量为 [FlowRate.none] 表示当天不在经期。
 class DailyLog {
   final DateTime date;
@@ -356,8 +496,27 @@ class DailyLog {
   final PainLevel painLevel;
   final Set<String> moods;
   final Set<String> symptoms;
+
+  /// 症状强度：标签 → 1 轻 / 2 中 / 3 重；缺省视为 1。
+  final Map<String, int> symptomIntensity;
   final double? weight;
   final String? note;
+
+  /// 是否有血块（经期观察项）。
+  final bool clots;
+
+  /// 基础体温（℃，备孕观察项）。
+  final double? bbt;
+
+  /// 睡眠时长（小时）。
+  final double? sleepHours;
+
+  /// 宫颈粘液性状（备孕观察项）。
+  final CervicalMucus? cervicalMucus;
+
+  /// 排卵试纸结果（备孕观察项）。
+  final LhTest? lhTest;
+
   final DateTime createdAt;
 
   DailyLog({
@@ -366,12 +525,22 @@ class DailyLog {
     this.painLevel = PainLevel.none,
     this.moods = const {},
     this.symptoms = const {},
+    this.symptomIntensity = const {},
     this.weight,
     this.note,
+    this.clots = false,
+    this.bbt,
+    this.sleepHours,
+    this.cervicalMucus,
+    this.lhTest,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
   bool get isPeriod => flow != FlowRate.none;
+
+  /// 某症状的强度（1–3）；未记录强度时按「轻」处理。
+  int intensityOf(String symptom) =>
+      (symptomIntensity[symptom] ?? 1).clamp(0, 3);
 
   Map<String, dynamic> toJson() => {
     'date': date.toIso8601String(),
@@ -379,8 +548,14 @@ class DailyLog {
     'painLevel': painLevel.intValue,
     'moods': moods.toList(),
     'symptoms': symptoms.toList(),
+    'symptomIntensity': symptomIntensity,
     'weight': weight,
     'note': note,
+    'clots': clots,
+    'bbt': bbt,
+    'sleepHours': sleepHours,
+    'cervicalMucus': cervicalMucus?.intValue,
+    'lhTest': lhTest?.intValue,
     'createdAt': createdAt.toIso8601String(),
   };
 
@@ -398,8 +573,21 @@ class DailyLog {
       Symptom.values.length,
       (i) => Symptom.values[i].label,
     ),
+    symptomIntensity: _safeIntMap(
+      json,
+      'symptomIntensity',
+    ).map((k, v) => MapEntry(k, v.clamp(0, 3))),
     weight: (json['weight'] as num?)?.toDouble(),
     note: json['note'] as String?,
+    clots: json['clots'] == true,
+    bbt: (json['bbt'] as num?)?.toDouble(),
+    sleepHours: (json['sleepHours'] as num?)?.toDouble(),
+    cervicalMucus: _safeEnumByIndex<CervicalMucus>(
+      CervicalMucus.values,
+      json,
+      'cervicalMucus',
+    ),
+    lhTest: _safeEnumByIndex<LhTest>(LhTest.values, json, 'lhTest'),
     createdAt: DateTime.parse(
       json['createdAt'] as String? ?? DateTime.now().toIso8601String(),
     ),
@@ -423,6 +611,16 @@ class PeriodPredictionResult {
   });
 }
 
+/// 排卵日的来源：算法预测 / 排卵试纸 / 基础体温。
+enum OvulationSource {
+  predicted,
+  lhTest,
+  bbt;
+
+  /// 是否为真实记录推导（非纯预测）。
+  bool get isObserved => this != OvulationSource.predicted;
+}
+
 /// 基于最近一次经期推算出的整轮周期（含各阶段关键日）。
 class PredictedCycle {
   final DateTime menstruationStart;
@@ -432,6 +630,9 @@ class PredictedCycle {
   final DateTime lutealStart;
   final DateTime nextPeriodStart;
 
+  /// 排卵日的来源；默认纯预测。
+  final OvulationSource ovulationSource;
+
   PredictedCycle({
     required this.menstruationStart,
     required this.follicularStart,
@@ -439,7 +640,11 @@ class PredictedCycle {
     required this.ovulationDay,
     required this.lutealStart,
     required this.nextPeriodStart,
+    this.ovulationSource = OvulationSource.predicted,
   });
+
+  /// 排卵日是否来自排卵试纸 / 基础体温记录。
+  bool get isOvulationObserved => ovulationSource.isObserved;
 
   /// 某一天处于哪个周期阶段。
   CyclePhase getPhaseForDate(DateTime date) {
@@ -542,11 +747,152 @@ class PeriodStats {
   });
 }
 
+/// 服药提醒（仅本地通知，不上传）。
+class Medication {
+  final String id;
+  String name;
+  String dose;
+  int hour;
+  int minute;
+  bool enabled;
+
+  Medication({
+    required this.id,
+    required this.name,
+    this.dose = '',
+    this.hour = 8,
+    this.minute = 0,
+    this.enabled = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'dose': dose,
+    'hour': hour,
+    'minute': minute,
+    'enabled': enabled,
+  };
+
+  factory Medication.fromJson(Map<String, dynamic> json) {
+    final name = (json['name'] as String? ?? '').trim();
+    if (name.isEmpty) throw const FormatException('药品名称缺失');
+    final rawId = json['id'];
+    return Medication(
+      id: rawId is String && rawId.trim().isNotEmpty
+          ? rawId
+          : DateTime.now().microsecondsSinceEpoch.toString(),
+      name: name,
+      dose: json['dose'] is String ? (json['dose'] as String).trim() : '',
+      hour: ((json['hour'] as num?)?.toInt() ?? 8).clamp(0, 23),
+      minute: ((json['minute'] as num?)?.toInt() ?? 0).clamp(0, 59),
+      enabled: json['enabled'] is bool ? json['enabled'] as bool : true,
+    );
+  }
+}
+
+/// 安全读取服药提醒列表：单条坏数据只丢该条。
+List<Medication> _safeMedicationList(Map<String, dynamic> json, String key) {
+  try {
+    final raw = json[key];
+    if (raw is! List) return <Medication>[];
+    final out = <Medication>[];
+    for (final e in raw) {
+      if (e is! Map) continue;
+      try {
+        out.add(Medication.fromJson(Map<String, dynamic>.from(e)));
+      } catch (_) {
+        // 单条坏数据只丢弃该条。
+      }
+    }
+    return out;
+  } catch (_) {
+    return <Medication>[];
+  }
+}
+
 /// 用户设置（锁屏、默认周期长度、提醒等）。
+/// 单字段安全读取：类型不符时返回 null，由调用方回落到该字段的默认值。
+///
+/// 背景（QA 报告 D3）：`CycleSettings.fromJson` 早期对每个字段直接 `as int`，
+/// 任何一个字段类型不符就抛异常 → `StorageService.getSettings()` 的 catch
+/// 分支静默返回**全默认**对象 → 任何一次「读出来再整体写回」都会把用户
+/// 的全部偏好清零（含头像）。改为**逐字段容错**后，坏字段只坏自己。
+T? _safeField<T>(Map<String, dynamic> json, String key) {
+  try {
+    final value = json[key];
+    if (value == null) return null;
+    if (value is T) return value;
+    if (T == int && value is num) return value.toInt() as T;
+    if (T == double && value is num) return value.toDouble() as T;
+    if (T == bool && value is String) {
+      if (value == 'true') return true as T;
+      if (value == 'false') return false as T;
+    }
+    if (T == String && (value is num || value is bool)) {
+      return value.toString() as T;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 安全读取字符串列表：元素非字符串时**丢弃坏元素**，保留其余。
+List<String> _safeStringList(Map<String, dynamic> json, String key) {
+  try {
+    final raw = json[key];
+    if (raw is! List) return const <String>[];
+    return raw.whereType<String>().toList(growable: false);
+  } catch (_) {
+    return const <String>[];
+  }
+}
+
+/// 安全读取 bool→Map：值非 bool 时丢弃该条目（其余保留）。
+Map<String, bool> _safeBoolMap(Map<String, dynamic> json, String key) {
+  try {
+    final raw = json[key];
+    if (raw is! Map) return const <String, bool>{};
+    final out = <String, bool>{};
+    raw.forEach((k, v) {
+      if (k is String && v is bool) out[k] = v;
+    });
+    return out;
+  } catch (_) {
+    return const <String, bool>{};
+  }
+}
+
+/// 安全读取 int→Map：值非 int 时丢弃该条目（其余保留）。
+Map<String, int> _safeIntMap(Map<String, dynamic> json, String key) {
+  try {
+    final raw = json[key];
+    if (raw is! Map) return const <String, int>{};
+    final out = <String, int>{};
+    raw.forEach((k, v) {
+      if (k is String && v is int) out[k] = v;
+    });
+    return out;
+  } catch (_) {
+    return const <String, int>{};
+  }
+}
+
+/// 安全读取枚举索引：类型不符或越界时返回 null（调用方回落默认）。
+T? _safeEnumByIndex<T>(List<T> values, Map<String, dynamic> json, String key) {
+  final index = _safeField<int>(json, key);
+  if (index == null || index < 0 || index >= values.length) return null;
+  return values[index];
+}
+
 class CycleSettings {
   int defaultCycleLength;
   int defaultPeriodLength;
   bool usePinLock;
+
+  /// 是否允许用系统生物识别快速解锁（需先设置数字密码，PIN 始终可兜底）。
+  bool biometricLockEnabled;
   String? pinCode;
   bool pinConfigured;
   String? pinSalt;
@@ -561,6 +907,22 @@ class CycleSettings {
   bool ovulationReminderEnabled;
   bool pmsReminderEnabled;
   bool dailyTipReminderEnabled;
+
+  /// 每日记录提醒：当天未记录时在设定时间提醒一次。
+  bool logReminderEnabled;
+  int logReminderHour;
+  int logReminderMinute;
+
+  /// 静默时段：开启后，落在该时段内的提醒顺延到结束时刻，避免夜间打扰。
+  bool quietHoursEnabled;
+  int quietStartHour;
+  int quietEndHour;
+
+  /// 用户选择「不再提示」的周期异常 id。
+  List<String> dismissedAnomalyIds;
+
+  /// 服药提醒列表（本地通知）。
+  List<Medication> medications;
   bool onboardingDone;
   String? username;
   double? heightCm;
@@ -572,10 +934,58 @@ class CycleSettings {
   bool privacyAccepted;
   Map<String, int> mythFeedback;
 
+  // —— 本轮新增：主题与 AI 授权（均为非敏感项，可进备份；API Key 绝不在此类）——
+  /// 'system' | 'light' | 'dark'，默认跟随系统。
+  String themeMode;
+
+  /// 联网授权总开关，默认 false（严格离线优先）。
+  bool aiCloudEnabled;
+
+  /// OpenAI 兼容端点，默认 DeepSeek。
+  String aiBaseUrl;
+
+  /// 使用的模型 id，默认 deepseek-chat。
+  String aiModel;
+
+  // —— 本轮新增：个性化偏好（均为非敏感项，可进备份）——
+
+  /// 强调色键：'rose' | 'lavender' | 'periwinkle' | 'sage' | 'peach' | 'graphite'。
+  String accentTheme;
+
+  /// 字号档位键：'small' | 'standard' | 'large'。
+  String fontScale;
+
+  /// 形状档位键：'sharp' | 'standard' | 'round'。
+  String shapeStyle;
+
+  /// 首页模块开关，键见 [HomeModule]；周期卡恒为 true。
+  Map<String, bool> homeModules;
+
+  /// 使用模式键：'normal' | 'tryingToConceive' | 'avoidingPregnancy'。
+  String appMode;
+
+  /// 头像键，见 `AvatarCatalog`；null 表示未选择（展示默认头像）。
+  String? avatarId;
+
+  // —— 本轮新增：WebDAV 云同步（凭据密码不在此类，只存系统安全存储）——
+  /// WebDAV 目录地址（不含文件名），例如 `https://dav.example.com/zhixu`。
+  String webdavUrl;
+
+  /// WebDAV 用户名；密码保存在系统安全存储。
+  String webdavUsername;
+
+  /// 上次成功上传 / 恢复的本地时间（epoch 毫秒）；null 表示从未同步。
+  int? webdavLastSyncEpochMs;
+
+  // —— 本轮新增：界面语言 ——
+  /// 'system' | 'zh' | 'zh_TW' | 'en'，默认简体中文。
+  String language;
+
   CycleSettings({
     this.defaultCycleLength = 28,
     this.defaultPeriodLength = 5,
     this.usePinLock = true,
+    this.biometricLockEnabled = false,
     this.pinCode,
     this.pinConfigured = false,
     this.pinSalt,
@@ -590,6 +1000,13 @@ class CycleSettings {
     this.ovulationReminderEnabled = false,
     this.pmsReminderEnabled = false,
     this.dailyTipReminderEnabled = false,
+    this.logReminderEnabled = false,
+    this.logReminderHour = 21,
+    this.logReminderMinute = 0,
+    this.quietHoursEnabled = true,
+    this.quietStartHour = 22,
+    this.quietEndHour = 8,
+    this.dismissedAnomalyIds = const [],
     this.onboardingDone = false,
     this.username,
     this.heightCm,
@@ -600,7 +1017,26 @@ class CycleSettings {
     this.customSymptoms = const [],
     this.privacyAccepted = false,
     this.mythFeedback = const {},
-  });
+    this.themeMode = 'system',
+    this.aiCloudEnabled = false,
+    this.aiBaseUrl = 'https://api.deepseek.com/v1',
+    this.aiModel = 'deepseek-chat',
+    this.accentTheme = 'rose',
+    this.fontScale = 'standard',
+    this.shapeStyle = 'standard',
+    this.homeModules = const {},
+    this.appMode = 'normal',
+    this.avatarId,
+    this.webdavUrl = '',
+    this.webdavUsername = '',
+    this.webdavLastSyncEpochMs,
+    this.language = 'zh',
+    List<Medication>? medications,
+  }) : medications = medications ?? <Medication>[];
+
+  /// 归一化后的首页模块开关（周期卡恒为 true）。
+  Map<String, bool> get normalizedHomeModules =>
+      HomeModule.normalized(homeModules);
 
   /// 是否已设置 PIN。
   ///
@@ -615,6 +1051,7 @@ class CycleSettings {
     'defaultCycleLength': defaultCycleLength,
     'defaultPeriodLength': defaultPeriodLength,
     'usePinLock': usePinLock,
+    'biometricLockEnabled': biometricLockEnabled,
     'pinCode': pinCode,
     'pinConfigured': pinConfigured,
     'pinSalt': pinSalt,
@@ -629,6 +1066,13 @@ class CycleSettings {
     'ovulationReminderEnabled': ovulationReminderEnabled,
     'pmsReminderEnabled': pmsReminderEnabled,
     'dailyTipReminderEnabled': dailyTipReminderEnabled,
+    'logReminderEnabled': logReminderEnabled,
+    'logReminderHour': logReminderHour,
+    'logReminderMinute': logReminderMinute,
+    'quietHoursEnabled': quietHoursEnabled,
+    'quietStartHour': quietStartHour,
+    'quietEndHour': quietEndHour,
+    'dismissedAnomalyIds': dismissedAnomalyIds,
     'onboardingDone': onboardingDone,
     'username': username,
     'heightCm': heightCm,
@@ -639,50 +1083,217 @@ class CycleSettings {
     'customSymptoms': customSymptoms,
     'privacyAccepted': privacyAccepted,
     'mythFeedback': mythFeedback,
+    'themeMode': themeMode,
+    'aiCloudEnabled': aiCloudEnabled,
+    'aiBaseUrl': aiBaseUrl,
+    'aiModel': aiModel,
+    'accentTheme': accentTheme,
+    'fontScale': fontScale,
+    'shapeStyle': shapeStyle,
+    'homeModules': HomeModule.normalized(homeModules),
+    'appMode': appMode,
+    'medications': medications.map((m) => m.toJson()).toList(),
+    'avatarId': avatarId,
+    'webdavUrl': webdavUrl,
+    'webdavUsername': webdavUsername,
+    'webdavLastSyncEpochMs': webdavLastSyncEpochMs,
+    'language': language,
   };
 
-  factory CycleSettings.fromJson(Map<String, dynamic> json) => CycleSettings(
-    defaultCycleLength: json['defaultCycleLength'] as int? ?? 28,
-    defaultPeriodLength: json['defaultPeriodLength'] as int? ?? 5,
-    usePinLock: json['usePinLock'] as bool? ?? true,
-    pinCode: json['pinCode'] as String?,
-    pinConfigured: json['pinConfigured'] as bool? ?? false,
-    pinSalt: json['pinSalt'] as String?,
-    pinHash: json['pinHash'] as String?,
-    pinVersion: (json['pinVersion'] as num?)?.toInt(),
-    pinFailedAttempts: (json['pinFailedAttempts'] as num?)?.toInt() ?? 0,
-    pinLockedUntilEpochMs: (json['pinLockedUntilEpochMs'] as num?)?.toInt(),
-    reminderEnabled: json['reminderEnabled'] as bool? ?? true,
-    reminderDaysBefore: json['reminderDaysBefore'] as int? ?? 3,
-    fertilityReminderEnabled: json['fertilityReminderEnabled'] as bool? ?? true,
-    periodDayReminderEnabled: json['periodDayReminderEnabled'] as bool? ?? true,
-    ovulationReminderEnabled:
-        json['ovulationReminderEnabled'] as bool? ?? false,
-    pmsReminderEnabled: json['pmsReminderEnabled'] as bool? ?? false,
-    dailyTipReminderEnabled: json['dailyTipReminderEnabled'] as bool? ?? false,
-    onboardingDone: json['onboardingDone'] as bool? ?? false,
-    username: json['username'] as String?,
-    heightCm: (json['heightCm'] as num?)?.toDouble(),
-    lastFlowRate: json['lastFlowRate'] == null
-        ? null
-        : FlowRate.values[json['lastFlowRate'] as int],
-    lastPainLevel: json['lastPainLevel'] == null
-        ? null
-        : PainLevel.values[json['lastPainLevel'] as int],
-    favoriteMythIds: ((json['favoriteMythIds'] as List<dynamic>?) ?? [])
-        .map((e) => e as String)
-        .toList(),
-    customMoods: ((json['customMoods'] as List<dynamic>?) ?? [])
-        .map((e) => e as String)
-        .toList(),
-    customSymptoms: ((json['customSymptoms'] as List<dynamic>?) ?? [])
-        .map((e) => e as String)
-        .toList(),
-    privacyAccepted: json['privacyAccepted'] as bool? ?? false,
-    mythFeedback: (json['mythFeedback'] as Map<String, dynamic>? ?? {}).map(
-      (k, v) => MapEntry(k, v as int),
-    ),
-  );
+  /// 从 JSON 还原设置。
+  ///
+  /// **逐字段容错**：任何单个字段的类型不符 / 越界都只让**该字段**回落默认值，
+  /// 绝不丢弃整份对象（否则一次坏字段就会清空用户的全部个性化偏好，见 QA 报告 D3）。
+  factory CycleSettings.fromJson(Map<String, dynamic> json) {
+    final s = CycleSettings();
+    s.defaultCycleLength =
+        _safeField<int>(json, 'defaultCycleLength') ?? s.defaultCycleLength;
+    s.defaultPeriodLength =
+        _safeField<int>(json, 'defaultPeriodLength') ?? s.defaultPeriodLength;
+    s.usePinLock = _safeField<bool>(json, 'usePinLock') ?? s.usePinLock;
+    s.biometricLockEnabled =
+        _safeField<bool>(json, 'biometricLockEnabled') ??
+        s.biometricLockEnabled;
+    s.pinCode = _safeField<String>(json, 'pinCode');
+    s.pinConfigured =
+        _safeField<bool>(json, 'pinConfigured') ?? s.pinConfigured;
+    s.pinSalt = _safeField<String>(json, 'pinSalt');
+    s.pinHash = _safeField<String>(json, 'pinHash');
+    s.pinVersion = _safeField<int>(json, 'pinVersion');
+    s.pinFailedAttempts =
+        _safeField<int>(json, 'pinFailedAttempts') ?? s.pinFailedAttempts;
+    s.pinLockedUntilEpochMs = _safeField<int>(json, 'pinLockedUntilEpochMs');
+    s.reminderEnabled =
+        _safeField<bool>(json, 'reminderEnabled') ?? s.reminderEnabled;
+    s.reminderDaysBefore =
+        _safeField<int>(json, 'reminderDaysBefore') ?? s.reminderDaysBefore;
+    s.fertilityReminderEnabled =
+        _safeField<bool>(json, 'fertilityReminderEnabled') ??
+        s.fertilityReminderEnabled;
+    s.periodDayReminderEnabled =
+        _safeField<bool>(json, 'periodDayReminderEnabled') ??
+        s.periodDayReminderEnabled;
+    s.ovulationReminderEnabled =
+        _safeField<bool>(json, 'ovulationReminderEnabled') ??
+        s.ovulationReminderEnabled;
+    s.pmsReminderEnabled =
+        _safeField<bool>(json, 'pmsReminderEnabled') ?? s.pmsReminderEnabled;
+    s.dailyTipReminderEnabled =
+        _safeField<bool>(json, 'dailyTipReminderEnabled') ??
+        s.dailyTipReminderEnabled;
+    s.logReminderEnabled =
+        _safeField<bool>(json, 'logReminderEnabled') ?? s.logReminderEnabled;
+    s.logReminderHour =
+        _safeField<int>(json, 'logReminderHour') ?? s.logReminderHour;
+    s.logReminderMinute =
+        _safeField<int>(json, 'logReminderMinute') ?? s.logReminderMinute;
+    s.quietHoursEnabled =
+        _safeField<bool>(json, 'quietHoursEnabled') ?? s.quietHoursEnabled;
+    s.quietStartHour =
+        _safeField<int>(json, 'quietStartHour') ?? s.quietStartHour;
+    s.quietEndHour = _safeField<int>(json, 'quietEndHour') ?? s.quietEndHour;
+    s.dismissedAnomalyIds = _safeStringList(json, 'dismissedAnomalyIds');
+    s.onboardingDone =
+        _safeField<bool>(json, 'onboardingDone') ?? s.onboardingDone;
+    s.username = _safeField<String>(json, 'username');
+    s.heightCm = _safeField<double>(json, 'heightCm');
+    s.lastFlowRate = _safeEnumByIndex<FlowRate>(
+      FlowRate.values,
+      json,
+      'lastFlowRate',
+    );
+    s.lastPainLevel = _safeEnumByIndex<PainLevel>(
+      PainLevel.values,
+      json,
+      'lastPainLevel',
+    );
+    s.favoriteMythIds = _safeStringList(json, 'favoriteMythIds');
+    s.customMoods = _safeStringList(json, 'customMoods');
+    s.customSymptoms = _safeStringList(json, 'customSymptoms');
+    s.privacyAccepted =
+        _safeField<bool>(json, 'privacyAccepted') ?? s.privacyAccepted;
+    s.mythFeedback = _safeIntMap(json, 'mythFeedback');
+    // 新字段带默认值：旧备份恢复后回落 system / false，绝不覆盖 PIN。
+    s.themeMode = _safeField<String>(json, 'themeMode') ?? s.themeMode;
+    s.aiCloudEnabled =
+        _safeField<bool>(json, 'aiCloudEnabled') ?? s.aiCloudEnabled;
+    s.aiBaseUrl = _safeField<String>(json, 'aiBaseUrl') ?? s.aiBaseUrl;
+    s.aiModel = _safeField<String>(json, 'aiModel') ?? s.aiModel;
+    // 个性化字段同样带默认值 + 容错：旧备份缺这 5 个键时全部回落默认，
+    // 未知值不报错（由解析层 AccentTheme / FontScale / ShapeStyle 回落）。
+    s.accentTheme = _safeField<String>(json, 'accentTheme') ?? s.accentTheme;
+    s.fontScale = _safeField<String>(json, 'fontScale') ?? s.fontScale;
+    s.shapeStyle = _safeField<String>(json, 'shapeStyle') ?? s.shapeStyle;
+    s.homeModules = HomeModule.normalized(_safeBoolMap(json, 'homeModules'));
+    s.appMode = _safeField<String>(json, 'appMode') ?? s.appMode;
+    s.medications = _safeMedicationList(json, 'medications');
+    s.avatarId = _safeField<String>(json, 'avatarId');
+    // WebDAV：地址 / 用户名可进备份；密码只存系统安全存储，绝不写入 JSON。
+    s.webdavUrl = _safeField<String>(json, 'webdavUrl') ?? s.webdavUrl;
+    s.webdavUsername =
+        _safeField<String>(json, 'webdavUsername') ?? s.webdavUsername;
+    s.webdavLastSyncEpochMs = _safeField<int>(json, 'webdavLastSyncEpochMs');
+    s.language = _safeField<String>(json, 'language') ?? s.language;
+    return s;
+  }
+}
+
+/// 增强预测结果的置信度等级。
+enum PredictionConfidence { high, medium, low }
+
+/// 保守增强后的下次经期预测结果。
+///
+/// 与旧 [PeriodPredictionResult] 并行存在：失败时 UI 回退旧 prediction。
+/// [rangeStartOffset] / [rangeEndOffset] 为相对预测首日的可能区间（天）。
+class EnhancedPredictionResult {
+  final DateTime estimatedStartDate;
+  final DateTime estimatedEndDate;
+  final int daysUntilDue;
+  final int averageCycleLength;
+  final int rangeStartOffset;
+  final int rangeEndOffset;
+  final String confidence;
+  final int basisCount;
+  final String explanation;
+
+  EnhancedPredictionResult({
+    required this.estimatedStartDate,
+    required this.estimatedEndDate,
+    required this.daysUntilDue,
+    required this.averageCycleLength,
+    required this.rangeStartOffset,
+    required this.rangeEndOffset,
+    required this.confidence,
+    required this.basisCount,
+    required this.explanation,
+  });
+}
+
+/// 症状「历史高发阶段」提示，仅作趋势描述，非医学预测。
+class SymptomTrendHint {
+  final CyclePhase phase;
+  final String symptomLabel;
+  final int days;
+  final int totalSymptomDays;
+  final String disclaimer;
+
+  SymptomTrendHint({
+    required this.phase,
+    required this.symptomLabel,
+    required this.days,
+    required this.totalSymptomDays,
+    required this.disclaimer,
+  });
+}
+
+/// AI 回答来源：本地规则解读 / 云端 LLM。
+enum AiSource { local, cloud }
+
+/// 一条 AI 对话消息（仅存在于内存会话，不落盘）。
+class ChatMessage {
+  final String role;
+  final String content;
+  final DateTime at;
+
+  ChatMessage({required this.role, required this.content, DateTime? at})
+    : at = at ?? DateTime.now();
+}
+
+/// AI 内存会话：退出 AI 页面时 [clear] 由 AIService 调用。
+class AiSession {
+  final List<ChatMessage> messages = <ChatMessage>[];
+
+  bool get isEmpty => messages.isEmpty;
+
+  void add(ChatMessage msg) => messages.add(msg);
+
+  void clear() => messages.clear();
+}
+
+/// AI 问答结果。
+///
+/// [degradedReason] 非空表示云端调用失败已降级为本地版；[isPreview] 表示
+/// 本次仅产出脱敏预览、尚未发起任何网络请求，UI 据此弹出二次确认。
+class AiResult {
+  final AiSource source;
+  final String text;
+  final String disclaimer;
+  final String? degradedReason;
+  final bool isPreview;
+
+  /// [isPreview] 时携带待确认的脱敏负载，供授权弹窗展示「本次将发送的数据」。
+  final AiPayload? previewPayload;
+
+  AiResult({
+    required this.source,
+    required this.text,
+    required this.disclaimer,
+    this.degradedReason,
+    this.isPreview = false,
+    this.previewPayload,
+  });
+
+  bool get isDegraded => degradedReason != null;
 }
 
 /// BMI 计算结果与分类（采用中国成人标准）。
@@ -714,6 +1325,9 @@ class BmiResult {
     }
   }
 }
+
+/// 周期异常 / 健康提醒统一免责声明（文案层不再重复拼接）。
+const String anomalyDisclaimer = '仅供参考，不构成医疗诊断。';
 
 /// 周期异常提醒条目。
 class CycleAnomaly {

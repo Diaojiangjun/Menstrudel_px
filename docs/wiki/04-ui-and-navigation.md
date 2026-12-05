@@ -38,6 +38,10 @@
   - `bootstrap = true`：Hive 尚未打开，输入 PIN 后调用 `HiveKeyStore.unlockWithPin()` 解包 DEK，再初始化服务。
   - `_isSetupMode = !bootstrap && !_auth.hasPin`：设置 4–6 位 PIN，需要二次确认；提供“暂不设置，直接进入”。
   - 已有 PIN 且非启动模式：验证解锁。
+- **生物识别（可选）**：
+  - `_initBiometric()`：冷启动以安全存储中是否存在 `zhixu.hive.biometric` 副本判断；会话内以设置开关 + PIN 判断。
+  - `_unlockWithBiometric()`：调用 `AuthService.unlockWithBiometrics(bootstrap:)`，成功后解包 DEK 并进入主界面；自动弹窗仅一次，之后可点指纹按钮重试。
+  - PIN 始终兜底，生物识别失败不扣减 PIN 尝试次数。
 - **交互**：
   - `_onKey(String)`：数字追加、`del` 退格，满 6 位自动提交。
   - `_submitPin()`：异步并带 `_isSubmitting` 防重复提交；长度 < 4 报错；设置模式二次确认后调用 `AuthService.setPin`；验证模式 `await AuthService.validatePin`，旧明文 PIN 成功后自动迁移；启动模式捕获 `WrongPinException` 并写入安全存储退避状态。
@@ -48,7 +52,7 @@
 - **解锁回调**：`LockScreen({VoidCallback? onUnlocked, bool bootstrap = false, VoidCallback? onForgotPin})`；非空时仅回调，由 `AppLockGate` 或 `ZhixuStartupApp` 继续初始化 / 移除遮罩。
 - **忘记密码**：仅启动解锁页显示“忘记密码？”，二次确认后由 `onForgotPin` 清除 PIN 凭据与本地数据并重新开始（不可恢复）。
 - **响应式**：按屏幕高度计算 `scale`（< 640、880 区间），键盘宽度 `clamp(260, 360/可用宽度)`，适配小屏与平板。
-- **视觉**：渐变背景 + 三个装饰圆 + 玫瑰渐变 logo + 6 个 PIN 圆点 + 3×4 数字键盘。
+- **视觉**：渐变背景 + 三个装饰圆 + 玫瑰渐变 logo + 6 个 PIN 圆点 + 3×4 数字键盘；开启生物识别时在键盘上方显示指纹按钮。
 
 ### 1.4 `AppLockGate` 后台重新锁定
 
@@ -127,11 +131,13 @@ sequenceDiagram
 |---|---|---|
 | 问候 | `_greeting`、`_displayName`、`_buildHeader` | 早/午/晚安 + 昵称 + 日期 |
 | 异常提醒 | `build` 内联 | 有异常时显示琥珀色卡片，点击进入 `InsightsScreen` |
-| 周期卡 | `_buildCycleCard` | 阶段标签 + `CycleRing` + 倒计时/延迟文案 + `_buildLegend` |
+| 周期卡 | `_buildCycleCard` | 阶段标签 + `CycleRing` + 倒计时/延迟文案 + 预测可靠性（`enhancedPrediction`：区间 / 置信度 / 依据）+ `_buildLegend` |
+| 使用模式卡 | `_buildModeCard` | 非普通模式时显示：备孕 → 易孕窗口/排卵日 + BBT 建议；避孕 → 强制免责声明 |
 | 快捷记录 | `_buildQuickLogGrid` | 横向 4 个入口：记经期 / 记流量 / 记痛感 / 记情绪，对应 `LogScreen(initialTab: 0..3)` |
-| 今日状态 | `_buildTodayStatus`、`_summaryText` | 显示流量/痛感/症状/情绪摘要，点击进入当天 `LogScreen` |
+| 今日状态 | `_buildTodayStatus`、`_summaryText` | 显示流量/痛感/症状（含强度）/情绪摘要，点击进入当天 `LogScreen` |
 
 - 周期卡副标题：无预测 → “记录两次经期后可预测”；`daysUntilDue >= 0` → “预计 X 天后下次经期”；否则 “经期已延迟 X 天”。
+- 周期卡在 `enhancedPrediction != null` 时追加一行「预测可靠性 高/中/低」胶囊 + 「预计 12月18日 · ±3 天」+「根据你最近 N 次周期推算，前后可能浮动 X 天」，回答“为什么是这个日期”。
 - 空数据时由 `CycleRing` 显示「—」与“首次记录后开始预测”。
 
 ```mermaid
@@ -149,8 +155,7 @@ sequenceDiagram
     alt 已存在记录
         CS-->>L: DailyLog，回填各 Tab
     else 无记录
-        L->>SS: getSettings()
-        SS-->>L: lastFlowRate / lastPainLevel 作为默认值
+        L->>L: 流量 / 痛感均从「无」开始（不沿用历史值）
     end
     U->>L: 修改并点击「保存」
     L->>CS: saveLog(DailyLog)
@@ -175,7 +180,7 @@ sequenceDiagram
 | `onDayLongPressed` | 直接打开当天 `LogScreen` 编辑 |
 | `_buildMarkedCell` | 根据当天日志 / 预测阶段决定单元格颜色与角标 |
 | `_dayCell` | 实心圆（有经期记录）或浅色圆（预测阶段），今天加边框，排卵日加粗边框 |
-| `_buildFertilitySummary` | 下次经期 / 排卵日 / 易孕期三段摘要 |
+| `_buildFertilitySummary` | 下次经期 / 排卵日 / 易孕期三段摘要；排卵日来自试纸或体温时追加「排卵日依据」说明 |
 | `_buildLegend` | 经期 / 卵泡期 / 易孕排卵 / 黄体期颜色图例 |
 | `_showDayDetail` | 底部弹窗展示流量、痛感、情绪、备注、症状，并提供“在此日记录 / 编辑” |
 
@@ -242,16 +247,19 @@ flowchart TD
 
 | 区块 | 方法 | 说明 |
 |---|---|---|
+| AI 智能分析入口 | `_buildAiAnalysisEntry` | 卡片流最前的入口卡，push `AiAnalysisScreen` |
 | 范围选择器 | `_buildRangeSelector` | 四段胶囊，切换 `_range` |
+| 预测可靠性 | `_buildPredictionReliability` | 页头展示 `enhancedPrediction` 的区间、置信度与依据；排卵日来自试纸 / 体温时追加来源 |
+| 使用模式提示 | `_buildModeBanner` | 备孕 → 提示关注易孕窗口与 BBT；避孕 → 强制免责声明 |
 | 空态横幅 | `_buildEmptyReportBanner` | `cycleStats == null` 时提示“专属报告即将生成” |
 | 概要 | `_buildStatsRow` | 平均周期 / 平均经期 / 周期波动（最长 - 最短） |
 | 体重与 BMI | `_buildWeightCard` | 最新 / 平均 / 区间 + 体重折线图；用 `_periodBands` 在图上叠加经期竖向色带；点按数据点显示日期与体重 |
 | 周期长度对比 | `_buildCycleCompareCard` | `cycleComparisons()` → 每周期一根柱，高于 / 低于平均分色，叠加平均虚线；点按显示周期长度与差值 |
-| 常见症状 | `_buildSymptomStackCard` | `symptomStackByDay()` 堆叠柱状图 + 同范围症状占比 chips + 记录天数/类型/最常见；点按柱显示日期与症状清单 |
+| 常见症状 | `_buildSymptomStackCard` | `symptomStackByDay()` 堆叠柱状图 + 同范围症状占比 chips + 平均强度 + 记录天数/类型/最常见；点按柱显示日期与症状清单 |
 | 症状 × 周期阶段 | `_buildSymptomPhaseCard` | `symptomPhaseStats()` 按实际历史周期归类，四个阶段各一行水平堆叠条 + 占比图例 |
 | 情绪色彩 | `_buildMoodStackCard` | 同上，数据来自 `moodStackByDay()`；点按柱显示日期与情绪清单 |
 | 痛感分布 | `_buildPainCard` | `_BarList` 横向占比条 |
-| 异常提醒 | `_buildAnomalyCard` | 琥珀色卡片，严重项用玫瑰色图标 |
+| 异常提醒 | `_buildAnomalyCard` | 琥珀色卡片，严重项用玫瑰色图标；每条带「仅供参考，不构成医疗诊断」；底部「不再提示」写入 `dismissedAnomalyIds` |
 
 **辅助**：
 
@@ -282,13 +290,18 @@ flowchart TD
 | 区块 | 方法 | 说明 |
 |---|---|---|
 | 资料卡 | `_buildProfileCard`、`_editName` | 昵称 + 已记录天数，点击修改昵称（最长 12 字） |
-| 提醒设置 | `_buildReminderCard`、`_buildToggle`、`_ensureNotificationPermission` | 6 个开关 + 提前天数滑杆；开启时请求通知权限，被拒绝时 SnackBar 提示 |
+| 语言 | `_buildLanguageCard`、`_pickLanguage` | 跟随系统 / 简体中文 / 繁體中文 / English；保存后立即重建 `MaterialApp`，通知按新语言重排 |
+| 提醒设置 | `_buildReminderCard`、`_buildToggle`、`_buildTimeRow`、`_ensureNotificationPermission` | 8 个开关（经期 / 易孕 / 经期当天 / 排卵日 / PMS / 每日健康 / 每日记录 / 静默时段）+ 提前天数滑杆 + 记录提醒时间与静默时段时间选择；开启提醒前请求通知权限 |
+| 使用模式 | `_buildModeCard` | 普通 / 备孕 / 避孕三档；备孕显示 BBT 建议，避孕强制免责声明；切换只影响首页与洞察视角 |
+| 服药提醒 | `_buildMedicationCard`、`_addMedication`、`_editMedicationTime` | 添加名称/剂量/每日时间；启停与删除；最多 10 条，按静默时段校正后每天重复提醒 |
 | 桌面小组件 | `_buildWidgetCard`、`_pinWidget` | `HomeWidget.requestPinWidget('HomeScreenWidgetProvider')` |
 | 数字密码 | `_setPin`、`_disablePin`、`_promptPin`、`_promptNewPin` | 未设置时直接设置；已设置时先验证当前 PIN 再修改；关闭也需验证当前 PIN。凭据写入系统安全存储 |
+| 生物识别解锁 | `_toggleBiometric`、`AuthService.enableBiometricUnlock` | 仅在已设置 PIN 时显示；开启需设备已录入且当场验证一次生物识别，关闭即删除 DEK 副本 |
 | 周期参数 | `_editInt` | 平均周期（21–35）、平均经期（3–8） |
 | 身高 | `_editHeight` | 120–220 cm，用于 BMI |
 | 阶段图例 | `_buildPhaseLegend` | 四种阶段颜色说明 |
-| 本地备份与恢复 | `_openBackupDialog`、`_backupData`、`_restoreBackup`、`_openCsvImportDialog`、`_importCsvFile` | JSON 全量备份；恢复前自动生成 `pre_restore` 备份；弹窗限高可滚动；支持选择已有 CSV 合并导入（同日覆盖） |
+| 本地备份与恢复 | `_openBackupDialog`、`_backupData`、`_backupDataEncrypted`、`_restoreBackup`、`_restoreEncryptedBackup`、`_openCsvImportDialog`、`_importCsvFile` | 加密备份（AES-GCM + 密码，`.zhixu`）与明文 JSON 备份；恢复前自动生成 `pre_restore` 备份；加密备份恢复需输入密码并展示记录数 / 日期范围；支持 CSV 合并导入 |
+| WebDAV 云同步 | 内联导航 → `WebDavScreen` | 手动上传 / 恢复 AES-GCM 加密备份；副标题显示未配置或上次同步时间；凭据只存系统安全存储 |
 | 导出数据 | `_exportData`、`_openFile`、`_showPath` | CSV 导出，SnackBar 提供「打开」（`open_filex`），失败回退路径说明 |
 | 导出周期报告 | `_exportPdf` | `ReportService.saveReportToFile()` + `OpenFilex.open` |
 | 清空全部数据 | `_clearAllData` | 二次确认后删除记录与设置、取消通知、重置小组件，并回到引导页 |
@@ -337,17 +350,18 @@ sequenceDiagram
 - **五个 Tab**：经期 / 流量 / 痛感 / 情绪 / 症状。
 - **初始化**：
   - 有记录：回填流量、痛感、情绪、症状、备注、体重。
-  - 无记录：沿用设置中的 `lastFlowRate` / `lastPainLevel` 作为默认值。
+  - 无记录：流量默认「无」、痛感默认「无痛」，均不沿用上次值，避免只补记情绪/症状时静默写入流量或痛感。
 - **布局**：`Column(Expanded(TabBarView) + SafeArea(保存按钮))`，键盘弹出时保存按钮仍可见；各 Tab 内容可滚动。
 - **`_save()`**：
   1. `_saving` 防重入并显示 loading；
   2. 构造 `DailyLog`（体重 `double.tryParse`，空备注存 `null`）；
   3. `CycleService.saveLog()`；
-  4. 把本次流量/痛感写回设置，供下次默认；
-  5. `Navigator.pop(context, true)`。
+  4. `Navigator.pop(context, true)`。
 - **删除记录**：已有记录时 AppBar 显示删除按钮，二次确认后删除当天记录并返回。
 - **情绪 / 症状**：内置标签 + 自定义标签；`_addCustomChip` 弹窗输入（最长 10 字）并持久化到设置。
+- **症状强度**：选中症状后出现「症状强度」区，每个症状可选 1 轻 / 2 中 / 3 重，写入 `DailyLog.symptomIntensity`。
 - **体重**：`FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,1}'))`，最多 1 位小数。
+- **备孕与身体指标（症状 Tab 内）**：基础体温（℃）、睡眠时长（小时）、宫颈粘液（干爽/粘稠/乳状/蛋清样）、排卵试纸（阴性/阳性/强阳）、经期观察「有血块」；均为可选，写入 `DailyLog` 新字段。
 - **经期 Tab**：“正在经期”开关打开时默认设为 `FlowRate.medium`，关闭设为 `none`。
 
 ```mermaid
@@ -358,8 +372,7 @@ flowchart TD
     D --> E["CycleService.saveLog()"]
     E --> F["StorageService 写 Hive"]
     F --> G["CycleService.refresh()<br/>重算周期 / 预测 / 通知 / 小组件"]
-    G --> H["更新设置 lastFlowRate / lastPainLevel"]
-    H --> I["Navigator.pop(context, true)"]
+    G --> I["Navigator.pop(context, true)"]
 ```
 
 ### 4.2 `MythListScreen` 去谣列表
@@ -397,6 +410,31 @@ flowchart TD
 
 - [privacy_screen.dart](../../lib/screens/privacy_screen.dart)：数据本地、无收集、PIN、本地通知、备份由用户掌控、彻底删除方式、最后更新日期。
 - [about_screen.dart](../../lib/screens/about_screen.dart)：产品定位、设计理念、核心功能、离线优先、免责声明、版本 1.0.0。
+
+---
+
+### 4.7 `WebDavScreen` WebDAV 云同步
+
+文件：[lib/screens/webdav_screen.dart](../../lib/screens/webdav_screen.dart)
+
+- 入口：设置页「WebDAV 云同步」，副标题显示「未配置 / 已配置 · 尚未同步 / 上次同步：…」。
+- 三个区块：同步状态（测试连接）、服务器配置（地址 / 用户名 / WebDAV 密码 / 同步密码 + 保存）、云端备份（立即上传 / 从云端恢复）。
+- 保存：地址与用户名经 `CycleService.patchSettings()` 落库；密码与同步密码写系统安全存储，保存后输入框清空且不回显。
+- 同步密码至少 6 位；云端文件固定为 `zhixu_sync.zhixu`，上传覆盖旧文件。
+- 恢复流程：二次确认 → 自动生成本地 `pre_restore` 明文备份 → 下载并解密 → `CycleService.restoreBackup()` → 更新上次同步时间。
+- 网络调用期间 `_busy` 为 true，按钮禁用；`WebDavException` / `FormatException` 统一转中文 SnackBar。
+
+### 4.8 `AiAnalysisScreen` AI 智能分析
+
+文件：[lib/screens/ai_analysis_screen.dart](../../lib/screens/ai_analysis_screen.dart)
+
+- 入口：分析页顶部入口卡、AI 顾问页右上角「AI 智能分析」按钮。
+- 本地规则分析（默认、零网络）：周期规律、周期趋势、症状与阶段、情绪与痛感（含共现比例）、睡眠与症状、生活方式、健康提醒；每节带等级色、标签与统一免责声明。
+- 数据不足时只显示诚实的空态，不编造周期数字；此时导出 / 分享按钮禁用。
+- 云端深度分析：仅 `aiCloudEnabled && Key 存在` 时可用；点击后先展示脱敏预览（`AiConsentSheet`），确认后才请求，失败自动降级并保留本地分析；请求不写入 AI 顾问的内存会话。
+- 报告导出 / 分享：顶部「导出报告 / 分享报告」生成 `AiAnalysisReportService` PDF；先落盘再调用系统分享，分享失败时给出已保存路径。
+- 继续追问：页面底部输入框，云端每次仍预览 + 确认，未联网时直接本地回答；追问记录仅存页面内存。
+- 云端发送内容复用 `AiPayload` 白名单：聚合周期值、当前阶段 key、内置标签频次、BMI 区间与固定问题，不含日期 / 备注 / 精确体重 / 自定义标签原文。
 
 ---
 
@@ -454,3 +492,6 @@ flowchart TD
 - **订阅方式**：需要随数据变化刷新的页面使用 `ListenableBuilder(listenable: CycleService.instance)`；纯静态页不使用。
 - **异步上下文**：设置、导出等异步回调中先判断 `mounted` 再使用 `context`。
 - **弹窗**：编辑类使用 `AlertDialog`，日期详情使用 `showModalBottomSheet`，破坏性操作（恢复备份、重新引导）都有二次确认。
+- **弹窗控制器**：弹窗内的 `TextEditingController` 必须由弹窗自己的 `State` 持有并在 `State.dispose()` 释放；不要在 `await showDialog()` 返回后立即 dispose——路由退场动画仍会重建 `TextField`，真机会抛 “A TextEditingController was used after being disposed”。
+- **文案**：所有用户可见文本统一走 `tr('中文')`（`lib/l10n/l10n.dart`）；带变量用 `{name}` 占位符；枚举展示用 `.l10nLabel`，不要改枚举 `label`（历史数据存储 key）。词典按功能域放在 `lib/l10n/strings_*.dart`，缺词自动回落中文。
+- **日期**：使用 `DateFormat(..., Localizations.localeOf(context).toLanguageTag())`，保证英文 / 繁体界面不出现简体日期格式。

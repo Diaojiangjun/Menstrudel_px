@@ -50,6 +50,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- 本地通知：重启后恢复已排程的提醒 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- 生物识别解锁：使用系统指纹 / 面容验证，不上传任何生物特征 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <!-- WebDAV 云同步：仅在用户手动上传 / 恢复时访问网络 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
          https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.

@@ -2,8 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/l10n.dart';
 import '../utils/pin_hasher.dart';
 import '../utils/pin_lockout.dart';
+import 'biometric_service.dart';
 import 'hive_key_store.dart';
 import 'pin_credential_store.dart';
 import 'storage_service.dart';
@@ -17,6 +19,7 @@ class AuthService {
   final StorageService _storage;
   final PinCredentialStore _credentials;
   final PinAttemptStore _attempts;
+  final BiometricAuthenticator _biometrics;
 
   /// 最近一次读取/写入的失败状态，供 UI 同步读取。
   int _failedAttempts = 0;
@@ -26,9 +29,11 @@ class AuthService {
     StorageService? storage,
     PinCredentialStore? credentialStore,
     PinAttemptStore? attemptStore,
+    BiometricAuthenticator? biometrics,
   }) : _storage = storage ?? StorageService(),
        _credentials = credentialStore ?? SecurePinCredentialStore(),
-       _attempts = attemptStore ?? SecurePinAttemptStore();
+       _attempts = attemptStore ?? SecurePinAttemptStore(),
+       _biometrics = biometrics ?? LocalBiometricAuthenticator();
 
   /// 当前连续失败次数（需先调用 [refreshAttempts] 或 [validatePin]）。
   int get failedAttempts => _failedAttempts;
@@ -208,6 +213,81 @@ class AuthService {
     }
   }
 
+  /// 设备是否支持并已录入生物识别。
+  Future<bool> isBiometricAvailable() => _biometrics.isAvailable();
+
+  /// 开启生物识别解锁。
+  ///
+  /// 前提：已设置数字密码（PIN 始终兜底）、当前数据密钥已解锁、
+  /// 设备支持并已录入指纹 / 面容；开启时会先验证一次生物识别。
+  Future<bool> enableBiometricUnlock() async {
+    if (!hasPin) return false;
+    if (!await _biometrics.isAvailable()) return false;
+    if (!HiveKeyStore.instance.isUnlocked) return false;
+    if (!await _biometrics.authenticate(reason: tr('开启生物识别解锁'))) return false;
+    try {
+      await HiveKeyStore.instance.enableBiometricWrap();
+    } catch (e) {
+      debugPrint('启用生物识别密钥包装失败: $e');
+      return false;
+    }
+    final settings = _storage.getSettings();
+    settings.biometricLockEnabled = true;
+    await _storage.saveSettings(settings);
+    return true;
+  }
+
+  /// 关闭生物识别解锁：删除 DEK 副本，PIN 仍可正常解锁。
+  Future<void> disableBiometricUnlock() async {
+    await HiveKeyStore.instance.clearBiometricWrap();
+    final settings = _storage.getSettings();
+    if (settings.biometricLockEnabled) {
+      settings.biometricLockEnabled = false;
+      await _storage.saveSettings(settings);
+    }
+  }
+
+  /// 生物识别解锁。
+  ///
+  /// [bootstrap] 为 true 时处于冷启动锁屏：此时 Hive 尚未打开、读不到设置，
+  /// 以安全存储中的「生物识别 DEK 副本」是否存在作为开关依据。
+  Future<bool> unlockWithBiometrics({bool bootstrap = false}) async {
+    if (!bootstrap) {
+      final settings = _storage.getSettings();
+      if (!settings.hasPin || !settings.biometricLockEnabled) return false;
+      if (!await HiveKeyStore.instance.hasBiometricWrap()) return false;
+    } else {
+      if (!await HiveKeyStore.instance.hasBiometricWrap()) return false;
+    }
+    if (!await _biometrics.isAvailable()) return false;
+    if (!await _biometrics.authenticate(reason: tr('解锁知序'))) return false;
+    try {
+      if (!HiveKeyStore.instance.isUnlocked) {
+        await HiveKeyStore.instance.unlockWithBiometric();
+      }
+    } catch (e) {
+      debugPrint('生物识别解包数据密钥失败: $e');
+      return false;
+    }
+    await resetAttempts();
+    return true;
+  }
+
+  /// 启动时对齐生物识别状态，避免「开关开着但密钥副本已丢失」。
+  Future<void> reconcileBiometric() async {
+    final settings = _storage.getSettings();
+    final hasWrap = await HiveKeyStore.instance.hasBiometricWrap();
+    final shouldEnable =
+        settings.biometricLockEnabled && settings.hasPin && hasWrap;
+    if (!shouldEnable && hasWrap) {
+      await HiveKeyStore.instance.clearBiometricWrap();
+    }
+    if (settings.biometricLockEnabled != shouldEnable) {
+      settings.biometricLockEnabled = shouldEnable;
+      await _storage.saveSettings(settings);
+    }
+  }
+
   /// 验证 PIN。未设置 PIN 时直接通过（用于“跳过设置”场景）。
   ///
   /// 连续失败达到阈值后会按 `pin_lockout.dart` 的策略退避；
@@ -354,11 +434,13 @@ class AuthService {
   Future<void> disableLock() async {
     // 先把 DEK 改回设备密钥包装，成功后再删除 PIN 凭据。
     await HiveKeyStore.instance.wrapWithDevice();
+    await HiveKeyStore.instance.clearBiometricWrap();
     await _credentials.delete();
 
     final settings = _storage.getSettings();
     settings
       ..pinConfigured = false
+      ..biometricLockEnabled = false
       ..pinCode = null
       ..pinSalt = null
       ..pinHash = null
@@ -376,6 +458,11 @@ class AuthService {
       await _credentials.delete();
     } catch (e) {
       debugPrint('删除 PIN 凭据失败: $e');
+    }
+    try {
+      await HiveKeyStore.instance.clearBiometricWrap();
+    } catch (e) {
+      debugPrint('删除生物识别密钥副本失败: $e');
     }
     await resetAttempts();
   }

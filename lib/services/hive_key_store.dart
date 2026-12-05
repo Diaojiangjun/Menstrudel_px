@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../l10n/l10n.dart';
 import '../utils/pin_hasher.dart';
 import 'pin_credential_store.dart';
 
@@ -25,7 +26,7 @@ class WrongPinException implements Exception {
   const WrongPinException();
 
   @override
-  String toString() => 'PIN 不正确';
+  String toString() => tr('PIN 不正确');
 }
 
 /// Hive 密钥配置：数据密钥（DEK）被 KEK 包装后持久化在系统安全存储。
@@ -74,6 +75,9 @@ class HiveKeyStore {
   static const String _legacyKeyName = 'zhixu.hive.key';
   static const String _deviceKekKey = 'zhixu.hive.deviceKek';
   static const String _pinPendingKey = 'zhixu.hive.pinPending';
+
+  /// 生物识别解锁用的 DEK 副本（由设备 KEK 包装，系统安全存储保护）。
+  static const String _biometricKeyName = 'zhixu.hive.biometric';
   static const int _configVersion = 1;
   static const int _keyLength = 32;
   static const int _nonceLength = 12;
@@ -113,6 +117,10 @@ class HiveKeyStore {
   Future<HiveKeyConfig?> readConfig() async {
     final raw = await _storage.read(key: _configKey);
     if (raw == null || raw.isEmpty) return null;
+    return _configFromJson(raw);
+  }
+
+  HiveKeyConfig _configFromJson(String raw) {
     final map = jsonDecode(raw) as Map<String, dynamic>;
     final salt = map['salt'] as String?;
     return HiveKeyConfig(
@@ -128,6 +136,52 @@ class HiveKeyStore {
     );
   }
 
+  /// 是否已启用生物识别解锁（存在 DEK 副本）。
+  Future<bool> hasBiometricWrap() async {
+    final raw = await _storage.read(key: _biometricKeyName);
+    return raw != null && raw.isNotEmpty;
+  }
+
+  /// 启用生物识别解锁：把当前 DEK 用设备 KEK 再包一份。
+  ///
+  /// 生物识别成功后可直接解包，无需 PIN；PIN 仍可随时兜底。
+  /// 必须在数据密钥已解锁时调用。
+  Future<void> enableBiometricWrap() async {
+    final dek = _requireDataKey();
+    final box = await _aead.encrypt(
+      dek,
+      secretKey: await _deviceKek(),
+      nonce: _randomBytes(_nonceLength),
+    );
+    final payload = <String, dynamic>{
+      'version': _configVersion,
+      'mode': HiveKeyMode.device.name,
+      'iterations': _iterations,
+      'salt': null,
+      'nonce': base64Encode(box.nonce),
+      'cipherText': base64Encode(box.cipherText),
+      'mac': base64Encode(box.mac.bytes),
+    };
+    await _storage.write(key: _biometricKeyName, value: jsonEncode(payload));
+  }
+
+  /// 删除生物识别解锁用的 DEK 副本。
+  Future<void> clearBiometricWrap() => _deleteQuietly(_biometricKeyName);
+
+  /// 使用生物识别解锁：解包生物识别副本并写入内存数据密钥。
+  ///
+  /// 副本不存在时抛 [StateError]；密钥损坏时抛 [SecretBoxAuthenticationError]。
+  Future<List<int>> unlockWithBiometric() async {
+    final raw = await _storage.read(key: _biometricKeyName);
+    if (raw == null || raw.isEmpty) {
+      throw StateError(tr('未启用生物识别解锁'));
+    }
+    final config = _configFromJson(raw);
+    final dek = await _unwrap(config, await _deviceKek());
+    _dataKey = dek;
+    return dek;
+  }
+
   /// 清除全部密钥配置（仅用于用户确认后的本地数据重置）。
   Future<void> clearVault() async {
     _dataKey = null;
@@ -135,6 +189,7 @@ class HiveKeyStore {
     await _deleteQuietly(_deviceKekKey);
     await _deleteQuietly(_legacyKeyName);
     await _deleteQuietly(_pinPendingKey);
+    await _deleteQuietly(_biometricKeyName);
   }
 
   /// 标记「已配置 PIN，但数据密钥尚未改为 PIN 包装」。
@@ -179,7 +234,7 @@ class HiveKeyStore {
     final config = await readConfig();
     if (config != null) {
       if (config.mode != HiveKeyMode.device) {
-        throw StateError('Hive 数据已使用 PIN 加密，需要先输入密码');
+        throw StateError(tr('Hive 数据已使用 PIN 加密，需要先输入密码'));
       }
       final dek = await _unwrap(config, await _deviceKek());
       _dataKey = dek;
@@ -205,7 +260,7 @@ class HiveKeyStore {
       // 校验 PIN 后用本次 PIN 重新包装，不再重新加密 Hive 数据。
       if (config.mode == HiveKeyMode.device) {
         if (!await _hasPinPending()) {
-          throw StateError('Hive 数据未使用 PIN 加密');
+          throw StateError(tr('Hive 数据未使用 PIN 加密'));
         }
         final credential = await _credentials.read();
         if (credential == null || !await _verifyCredential(pin, credential)) {
@@ -225,7 +280,7 @@ class HiveKeyStore {
       }
       final saltRaw = config.salt;
       if (saltRaw == null || saltRaw.isEmpty) {
-        throw StateError('缺少 Hive 密钥盐，无法解锁');
+        throw StateError(tr('缺少 Hive 密钥盐，无法解锁'));
       }
       final kek = await _deriveKek(
         pin,
@@ -240,11 +295,11 @@ class HiveKeyStore {
 
     final legacy = await _readLegacyKey();
     if (legacy == null) {
-      throw StateError('没有可解锁的 Hive 数据密钥');
+      throw StateError(tr('没有可解锁的 Hive 数据密钥'));
     }
     final credential = await _credentials.read();
     if (credential == null) {
-      throw StateError('缺少 PIN 凭据，无法解锁');
+      throw StateError(tr('缺少 PIN 凭据，无法解锁'));
     }
     if (!await _verifyCredential(pin, credential)) {
       throw const WrongPinException();
@@ -289,7 +344,7 @@ class HiveKeyStore {
     if (raw == null || raw.isEmpty) return null;
     final decoded = base64Decode(raw);
     if (decoded.length != _keyLength) {
-      throw StateError('Hive 加密密钥长度异常（期望 $_keyLength 字节）');
+      throw StateError(tr('Hive 加密密钥长度异常（期望 {n} 字节）', {'n': _keyLength}));
     }
     return decoded;
   }
@@ -299,7 +354,7 @@ class HiveKeyStore {
     if (raw != null && raw.isNotEmpty) {
       final decoded = base64Decode(raw);
       if (decoded.length != _keyLength) {
-        throw StateError('Hive 设备密钥长度异常（期望 $_keyLength 字节）');
+        throw StateError(tr('Hive 设备密钥长度异常（期望 {n} 字节）', {'n': _keyLength}));
       }
       return SecretKey(decoded);
     }
@@ -376,7 +431,7 @@ class HiveKeyStore {
   List<int> _requireDataKey() {
     final key = _dataKey;
     if (key == null) {
-      throw StateError('Hive 密钥尚未解锁');
+      throw StateError(tr('Hive 密钥尚未解锁'));
     }
     return key;
   }

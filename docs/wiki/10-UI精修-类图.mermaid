@@ -1,0 +1,410 @@
+%% ============================================================
+%% 知序 · UI 精修 · 类图（Task #2 架构设计）
+%% 对应文档：docs/wiki/10-UI精修-架构设计.md
+%% ============================================================
+classDiagram
+    direction LR
+
+    %% ===== 主题与令牌层 =====
+    class AppTheme {
+        +static ThemeData get light
+        +static ThemeData get dark
+        +static ThemeData build(Brightness brightness, CycleSettings settings)
+        +static ThemeMode themeModeOf(CycleSettings settings)
+        +static SystemUiOverlayStyle overlayStyleOf(BuildContext context)
+        +static ColorPalette of(BuildContext context)
+    }
+
+    class AppColors {
+        +static ColorPalette of(BuildContext context)
+        +static Color softBackground(BuildContext context, Color lightTint)
+        +static const Color rosePrimary
+        +static const Color roseDeep
+        +static const Color roseSoft
+        +static const Color periwinkle
+        +static const Color amber
+        +static const Color sage
+        +static const Color lavender
+    }
+
+    class ColorPalette {
+        +Color bgPage
+        +Color bgCard
+        +Color bgMuted
+        +Color textPrimary
+        +Color textSecondary
+        +Color textTertiary
+        +Color borderSubtle
+        +Color rosePrimary
+        +Color roseAccent
+        +Color roseSoft
+        +Color accentDeep
+        +Color periwinkle
+        +Color periwinkleSoft
+        +Color amber
+        +Color sage
+        +Color lavender
+        +static ColorPalette legacy(Brightness b)
+    }
+
+    class ZhixuTokens {
+        <<ThemeExtension>>
+        +ColorPalette palette
+        +ShapeTokens shape
+        +String fontScaleKey
+        +double textScaleFactor
+        +copyWith()
+        +lerp()
+    }
+
+    class AccentTheme {
+        +static List~AccentOption~ options
+        +static AccentOption optionOf(String key)
+        +static AccentPalette resolve(String key, Brightness brightness)
+        +static bool isValid(String key)
+    }
+
+    class AccentOption {
+        +String key
+        +String label
+        +Color primary
+        +Color soft
+        +Color deep
+        +Color darkText
+        +Color onPrimary
+    }
+
+    class AccentPalette {
+        +Color primary
+        +Color soft
+        +Color deep
+        +Color text
+        +Color onPrimary
+        +Color glow
+    }
+
+    %% ===== 设计令牌 =====
+    class AppSpacing {
+        <<tokens>>
+        +static const double sp2
+        +static const double sp4
+        +static const double sp6
+        +static const double sp8
+        +static const double sp12
+        +static const double sp16
+        +static const double sp18
+        +static const double sp20
+        +static const double sp22
+        +static const double sp24
+        +static const double pageH
+        +static const double cardGap
+        +static const double cardPad
+        +static const double chartCardPad
+        +static const double compactPad
+    }
+
+    class AppRadius {
+        <<tokens>>
+        +static double of(BuildContext c, AppRadiusToken t)
+        +static BorderRadius circular(BuildContext c, AppRadiusToken t)
+        +static double raw(AppRadiusToken t, ShapeStyle s)
+    }
+
+    class AppRadiusToken {
+        <<enumeration>>
+        xs
+        sm
+        md
+        lg
+        xl
+        pill
+    }
+
+    class ShapeStyle {
+        <<enumeration>>
+        sharp
+        standard
+        round
+        +static ShapeStyle parse(String key)
+        +static double radiusFactorOf(ShapeStyle s)
+        +static double shadowFactorOf(ShapeStyle s)
+    }
+
+    class ShapeTokens {
+        +ShapeStyle style
+        +double radiusFactor
+        +double shadowFactor
+        +static ShapeTokens of(BuildContext c)
+        +static ShapeTokens standard
+    }
+
+    class AppShadow {
+        <<tokens>>
+        +static List~BoxShadow~ of(BuildContext c, AppShadowLevel level)
+    }
+
+    class AppShadowLevel {
+        <<enumeration>>
+        e0
+        e1
+        e2
+        e3
+    }
+
+    class AppTypography {
+        <<tokens>>
+        +static const double display
+        +static const double h1
+        +static const double h2
+        +static const double h3
+        +static const double body
+        +static const double bodySm
+        +static const double caption
+        +static const double micro
+        +static const double nano
+    }
+
+    class AppTextStyles {
+        +TextStyle display
+        +TextStyle h1
+        +TextStyle h2
+        +TextStyle h3
+        +TextStyle body
+        +TextStyle bodySm
+        +TextStyle caption
+        +TextStyle micro
+        +static AppTextStyles of(BuildContext c)
+    }
+
+    class AppIconSize {
+        <<tokens>>
+        +static const double sm
+        +static const double md
+        +static const double lg
+        +static const double xl
+        +static const double x2xl
+        +static const double x3xl
+    }
+
+    class AppHitArea {
+        <<tokens>>
+        +static const double minTap
+        +static const double navItemHeight
+        +static const double navItemMinWidth
+        +static const double fab
+        +static const double listTileMinHeight
+        +static const double primaryButtonMinHeight
+        +static const double avatarTap
+        +static const double avatarGridItem
+    }
+
+    class FontScale {
+        <<enumeration>>
+        small
+        standard
+        large
+        +static FontScale parse(String key)
+        +static double factorOf(FontScale s)
+        +static double resolveFactor(String key)
+        +static TextScaler effective(BuildContext c, String key)
+    }
+
+    %% ===== 模型层 =====
+    class CycleSettings {
+        +String themeMode
+        +String accentTheme
+        +String fontScale
+        +String shapeStyle
+        +Map~String,bool~ homeModules
+        +String? avatarId
+        +Map~String,dynamic~ toJson()
+        +factory CycleSettings fromJson(Map json)
+    }
+
+    class HomeModule {
+        <<enumeration>>
+        cycleCard
+        quickLog
+        todayStatus
+        chart
+        reminder
+        +static Map~String,bool~ defaultMap()
+        +static Map~String,bool~ normalized(Map raw)
+        +static Set~String~ enabledKeys(Map raw)
+        +static bool isEnabled(Map raw, String key)
+    }
+
+    %% ===== 头像 =====
+    class DefaultAvatarSpec {
+        +String key
+        +String label
+        +Color from
+        +Color to
+        +IconData icon
+    }
+
+    class AvatarCatalog {
+        <<pure>>
+        +static List~DefaultAvatarSpec~ avatars
+        +static DefaultAvatarSpec resolve(String? key)
+        +static DefaultAvatarSpec defaultAvatar
+    }
+
+    class DefaultAvatarView {
+        +DefaultAvatarSpec spec
+        +double size
+        +bool selected
+        +bool showBadge
+    }
+
+    %% ===== 服务层 =====
+    class CycleService {
+        +Future~void~ updateSettings(CycleSettings s)
+        +Future~void~ updateAppearance(CycleSettings s)
+        +void notifySettingsChanged()
+        +Future~void~ setThemeMode(String mode)
+        +List~CycleComparison~ cycleComparisons()
+    }
+
+    class AIService {
+        +bool get cloudEnabled
+        +bool get hasApiKey
+        +Future~void~ saveApiKey(String key)
+        +Future~void~ setCloudEnabled(bool enabled)
+        +Future~void~ updateEndpoint(String? baseUrl, String? model)
+        +Future~void~ revokeAuthorization()
+    }
+
+    class StorageService {
+        +CycleSettings getSettings()
+        +Future~void~ saveSettings(CycleSettings s)
+    }
+
+    %% ===== 表现层 =====
+    class BottomNav {
+        +int currentIndex
+        +ValueChanged~int~ onTap
+        +Widget build(BuildContext context)
+    }
+
+    class AiGlowFab {
+        +VoidCallback onPressed
+        +Widget build(BuildContext context)
+    }
+
+    class SettingsCard {
+        +Widget? leading
+        +String title
+        +String? subtitle
+        +Widget? trailing
+        +List~Widget~ children
+        +VoidCallback? onTap
+    }
+
+    class SettingsTileList {
+        +List~SettingsTile~ tiles
+    }
+
+    class SettingsTile {
+        +IconData icon
+        +Color iconColor
+        +Color bgColor
+        +String title
+        +String subtitle
+        +Widget trailing
+        +VoidCallback? onTap
+    }
+
+    class SettingsScreen {
+        +bool showBackButton
+        +Widget _buildProfileCard(CycleSettings s)
+        +Widget _buildPersonalizationEntry(CycleSettings s)
+        +Widget _buildAiCard(CycleSettings s)
+        +Widget _buildPhaseLegend()
+    }
+
+    class PersonalizationScreen {
+        +Widget build(BuildContext context)
+        +Future~void~ _persist(CycleSettings s)
+        +void _restoreDefaults()
+    }
+
+    class AiEndpointScreen {
+        +TextEditingController _keyController
+        +TextEditingController _baseUrlController
+        +TextEditingController _modelController
+        +Future~void~ _toggleCloud(bool v)
+        +Future~void~ _saveKey()
+        +Future~void~ _saveEndpoint()
+        +Future~void~ _revoke()
+    }
+
+    class AvatarPickerScreen {
+        +Widget build(BuildContext context)
+        +Future~void~ _select(DefaultAvatarSpec spec)
+    }
+
+    class HomeScreen {
+        +Widget _buildCycleCard(...)
+        +Widget _buildQuickLogGrid(...)
+        +Widget _buildTodayStatus(...)
+        +Widget _buildAnomalyBanner(...)
+    }
+
+    class InsightsScreen {
+        +Widget _buildCycleCompareCard(List data)
+        +List~Widget~ _buildCardFlow(List~Widget~ cards)
+    }
+
+    %% ===== 关系 =====
+    AppTheme --> AppColors : 读取/构建
+    AppTheme --> AccentTheme : 解析强调色
+    AppTheme --> ZhixuTokens : 注入 ThemeExtension
+    AppTheme ..> CycleSettings : build(settings)
+    AppColors --> ColorPalette : of(context)
+    AppColors ..> ZhixuTokens : extension 优先，缺失则 legacy 兜底
+    AppColors ..> AccentTheme : 语义色常量
+    ZhixuTokens --> ColorPalette : 持有
+    ZhixuTokens --> ShapeTokens : 持有
+    ZhixuTokens --> FontScale : 持有
+    AccentTheme --> AccentOption : 6 档预设
+    AccentTheme ..> AccentPalette : resolve()
+    AccentPalette ..> AccentOption : 派生
+    ColorPalette ..> AccentPalette : 注入值来源
+    AppRadius --> AppRadiusToken : 档位
+    AppRadius --> ShapeStyle : 缩放因子
+    AppShadow --> AppShadowLevel : 层级
+    AppShadow ..> ShapeTokens : 阴影强度因子
+    AppTextStyles --> AppTypography : 字号档位
+    AppTextStyles ..> ColorPalette : 文字色
+    FontScale ..> CycleSettings : fontScale 键
+    CycleSettings --> HomeModule : homeModules 键集合
+    CycleService --> StorageService : 读写设置
+    CycleService ..> CycleSettings : updateAppearance
+    AIService --> StorageService : 授权开关/端点
+    AIService ..> CycleService : updateSettings
+    AvatarCatalog --> DefaultAvatarSpec : 8 个定义
+    DefaultAvatarView ..> DefaultAvatarSpec : 绘制
+    BottomNav ..> AppColors : 选中圆取强调色
+    BottomNav ..> AppIconSize : 图标尺寸
+    BottomNav ..> AppHitArea : 热区
+    AiGlowFab ..> AppColors : 图标与光晕取强调色
+    AiGlowFab ..> AppHitArea : 56x56
+    SettingsScreen --> SettingsCard : 统一卡片容器
+    SettingsScreen --> SettingsTileList : 统一条目组
+    SettingsScreen ..> DefaultAvatarView : 资料卡头像
+    SettingsScreen ..> AiEndpointScreen : push
+    SettingsScreen ..> PersonalizationScreen : push
+    SettingsScreen ..> AvatarPickerScreen : push
+    SettingsScreen ..> CycleService : 订阅刷新
+    PersonalizationScreen ..> CycleSettings : 4 项偏好
+    PersonalizationScreen ..> CycleService : updateAppearance
+    PersonalizationScreen ..> AccentTheme : 预览色板
+    PersonalizationScreen ..> HomeModule : 模块开关
+    AiEndpointScreen ..> AIService : 复用授权能力
+    AiEndpointScreen ..> CycleService : 端点持久化
+    AvatarPickerScreen ..> AvatarCatalog : 解析选中
+    AvatarPickerScreen ..> CycleService : 持久化 avatarId
+    AvatarPickerScreen ..> DefaultAvatarView : 网格渲染
+    HomeScreen ..> HomeModule : 模块开关过滤
+    InsightsScreen ..> CycleService : cycleComparisons()

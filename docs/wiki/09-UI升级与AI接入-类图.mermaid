@@ -1,0 +1,170 @@
+classDiagram
+    %% ===== 模型层 =====
+    class CycleSettings {
+        +String themeMode
+        +bool aiCloudEnabled
+        +String aiBaseUrl
+        +String aiModel
+        +Map~String,int~ mythFeedback
+        +Map~String,dynamic~ toJson()
+        +CycleSettings fromJson(Map json)
+    }
+    note for CycleSettings "新增字段均带默认值：themeMode='system', aiCloudEnabled=false,\naiBaseUrl=DeepSeek默认, aiModel='deepseek-chat'；\nKey 绝不进入本类/备份/CSV/PDF"
+
+    class EnhancedPredictionResult {
+        +DateTime estimatedStartDate
+        +DateTime estimatedEndDate
+        +int daysUntilDue
+        +int averageCycleLength
+        +int rangeStartOffset
+        +int rangeEndOffset
+        +String confidence
+        +int basisCount
+        +String explanation
+    }
+    class SymptomTrendHint {
+        +CyclePhase phase
+        +String symptomLabel
+        +int days
+        +int totalSymptomDays
+        +String disclaimer
+    }
+    class AiSession {
+        +List~ChatMessage~ messages
+        +void add(ChatMessage msg)
+        +void clear()
+    }
+    class ChatMessage {
+        +String role
+        +String content
+        +DateTime at
+    }
+    class AiResult {
+        +AiSource source
+        +String text
+        +String disclaimer
+        +String degradedReason
+        +bool isDegraded
+    }
+    class AiPayload {
+        +int schema
+        +Map cycle
+        +String phase
+        +List~TagCount~ symptoms
+        +List~TagCount~ moods
+        +List~TagCount~ pain
+        +String bmiBand
+        +String question
+        +Map toJson()
+        +String toPreviewText()
+    }
+    class TagCount {
+        +String label
+        +int days
+    }
+
+    %% ===== 服务层 =====
+    class AIService {
+        -AiCredentialStore _store
+        -LlmClient? _client
+        -AiSession _session
+        -bool _cloudEnabled
+        +Future~void~ init()
+        +bool get cloudEnabled
+        +bool get sessionActive
+        +Future~bool~ isCloudReady()
+        +AiPayload buildPreview(String question)
+        +Future~AiResult~ ask(String question, bool confirmed)
+        +Future~AiResult~ answerLocally(String question)
+        +Future~void~ revokeAuthorization()
+        +void clearSession()
+    }
+    class LlmClient {
+        <<interface>>
+        +Future~String~ chat(AiPayload payload, String apiKey)
+    }
+    class OpenAiCompatClient {
+        -String baseUrl
+        -String model
+        -Client httpClient
+        +Future~String~ chat(AiPayload payload, String apiKey)
+        -Map~String,dynamic~ buildBody(AiPayload payload)
+    }
+    class AiCredentialStore {
+        <<interface>>
+        +Future~String?~ readKey()
+        +Future~void~ writeKey(String key)
+        +Future~void~ deleteKey()
+    }
+    class SecureAiCredentialStore {
+        -FlutterSecureStorage _storage
+        +Future~String?~ readKey()
+        +Future~void~ writeKey(String key)
+        +Future~void~ deleteKey()
+    }
+    class CycleService {
+        +EnhancedPredictionResult? enhancedPrediction
+        +PeriodPredictionResult? prediction
+        +List~SymptomTrendHint~ symptomTrend()
+        +void _computePredictions()
+        +Future~void~ updateSettings(CycleSettings s)
+    }
+    class ReportService {
+        +Future~Uint8List~ buildPdfBytes(ReportRange range)
+        +Future~String~ saveReportToFile(ReportRange range)
+        +Future~void~ sharePdf(ReportRange range)
+        -pw_Widget buildMedicalSummary()
+    }
+    class AppTheme {
+        +ThemeData light
+        +ThemeData dark
+        +ThemeMode themeModeOf(CycleSettings s)
+        +ColorPalette of(BuildContext context)
+    }
+
+    %% ===== 纯函数工具 =====
+    class AiPayloadBuilder {
+        <<pure>>
+        +AiPayload build(CycleSnapshot s, String question)
+        +String preview(AiPayload p)
+        -bool isBuiltinLabel(String label)
+    }
+    class LocalInsight {
+        <<pure>>
+        +String answer(CycleSnapshot s, String question)
+        -String cycleNarrative(CycleSnapshot s)
+        -String symptomAssociation(CycleSnapshot s)
+        -String mythLookup(String question)
+    }
+    class SymptomTrendBuilder {
+        <<pure>>
+        +List~SymptomTrendHint~ build(List~PhaseSymptomStat~ stats)
+    }
+    class PeriodPredictor {
+        <<pure>>
+        +PeriodPredictionResult? estimateNextPeriod(List periods, DateTime now)
+        +EnhancedPredictionResult? estimateNextPeriodEnhanced(List periods, DateTime now)
+        -List~int~ _robustFilter(List~int~ lengths)
+        -int _weightedMedian(List~int~ lengths)
+    }
+
+    %% ===== 关系 =====
+    AIService --> AiSession : 持有(仅内存)
+    AIService --> AiCredentialStore : 读写Key
+    AIService --> LlmClient : 可选注入(默认null)
+    AIService ..> AiPayloadBuilder : buildPreview
+    AIService ..> LocalInsight : 离线降级
+    AIService ..> AiResult : 产出
+    LlmClient <|.. OpenAiCompatClient : 实现
+    AiCredentialStore <|.. SecureAiCredentialStore : 实现
+    OpenAiCompatClient ..> AiPayload : POST body
+    AIService ..> CycleService : 读取快照
+    CycleService --> EnhancedPredictionResult : 产出
+    CycleService ..> PeriodPredictor : 调用增强
+    CycleService ..> SymptomTrendBuilder : symptomTrend
+    SymptomTrendBuilder ..> SymptomTrendHint : 产出
+    AiPayloadBuilder ..> AiPayload : 产出
+    AiPayload o-- TagCount
+    AiSession o-- ChatMessage
+    ReportService ..> CycleService : 只读派生数据
+    AppTheme ..> CycleSettings : themeModeOf

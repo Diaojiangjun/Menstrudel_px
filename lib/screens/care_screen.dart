@@ -1,16 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../l10n/l10n.dart';
+import '../l10n/labels.dart';
 import '../models/cycle_models.dart';
 import '../services/cycle_service.dart';
 import '../theme/app_theme.dart';
+import '../theme/design_tokens.dart';
+import '../widgets/animations.dart';
 import '../data/phase_care_data.dart';
 import '../data/myth_data.dart';
+import '../utils/constants.dart';
 import 'myth_list_screen.dart';
 import 'myth_detail_screen.dart';
 import 'settings_screen.dart';
 import 'diet_screen.dart';
 import 'health_tips_screen.dart';
 
+/// 每日关怀页：以当前阶段为主线，组织科普 / 饮食 / 情绪调节卡片流。
+///
+/// 数据不足时回退到 fallbackCare，页面不空白；卡片反馈复用 mythFeedback 持久化。
 class CareScreen extends StatelessWidget {
   const CareScreen({super.key});
 
@@ -27,37 +35,104 @@ class CareScreen extends StatelessWidget {
             predictedCycle?.getDaysLeft(DateTime.now(), phase) ?? 0;
         final today = svc.today;
         final todayMyth = myths[todaysMythIndex(today)];
-        final fieldOf = <String, String>{
-          '饮食': care.diet,
-          '运动': care.exercise,
-          '情绪': care.mood,
-          '睡眠': care.sleep,
-        };
+        final palette = AppColors.of(context);
 
         return Scaffold(
-          backgroundColor: AppColors.bgPage,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          // 悬浮球留白放在滚动内容末尾：首屏不留空白带，滚到底时卡片避开悬浮球。
           body: SafeArea(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _header(phase),
-                  const SizedBox(height: 16),
-                  _phaseCareCard(phase, daysLeft, care, fieldOf),
-                  const SizedBox(height: 16),
-                  _todayMythCard(context, todayMyth),
-                  const SizedBox(height: 16),
-                  _entryTiles(context),
-                  const SizedBox(height: 12),
-                  const Text(
-                    '科普内容仅供了解，不构成医疗建议；如有不适请就医。',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.textTertiary,
-                    ),
+              padding: const EdgeInsets.only(
+                bottom: AppSpacing.sp16 + kFabBottomClearance,
+              ),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: AppLayout.readingMaxWidth,
                   ),
-                ],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.pageH,
+                          AppSpacing.pageTop,
+                          AppSpacing.pageH,
+                          0,
+                        ),
+                        child: _header(context, phase, palette),
+                      ),
+                      const SizedBox(height: AppSpacing.cardGap),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.pageH,
+                        ),
+                        child: AppAnimations.entrance(
+                          child: _phaseCareCard(
+                            context,
+                            phase,
+                            daysLeft,
+                            care,
+                            palette,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.cardGap),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.pageH,
+                        ),
+                        child: _sectionTitle(context, tr('今日关怀卡片'), palette),
+                      ),
+                      const SizedBox(height: AppSpacing.sp12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.pageH,
+                        ),
+                        child: AppAnimations.entrance(
+                          index: 1,
+                          child: _scienceCard(context, todayMyth, palette),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sp12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.pageH,
+                        ),
+                        child: AppAnimations.entrance(
+                          index: 2,
+                          child: _careCards(context, phase, care, palette),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.cardGap),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.pageH,
+                        ),
+                        child: AppAnimations.entrance(
+                          index: 3,
+                          child: _entryTiles(context, palette),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.pageH,
+                          AppSpacing.sp16,
+                          AppSpacing.pageH,
+                          AppSpacing.sp12,
+                        ),
+                        child: Text(
+                          tr('科普内容仅供了解，不构成医疗建议；如有不适请就医。'),
+                          style: TextStyle(
+                            fontSize: AppTypography.micro,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -66,45 +141,66 @@ class CareScreen extends StatelessWidget {
     );
   }
 
-  Widget _header(CyclePhase phase) {
+  Widget _sectionTitle(
+    BuildContext context,
+    String text,
+    ColorPalette palette,
+  ) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: AppTypography.h3,
+        fontWeight: FontWeight.w600,
+        color: palette.textPrimary,
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context, CyclePhase phase, ColorPalette palette) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '关怀',
+            Text(
+              tr('关怀'),
               style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
+                fontSize: AppTypography.display,
+                fontWeight: FontWeight.w600,
+                color: palette.textPrimary,
+                letterSpacing: -0.3,
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: AppSpacing.sp2),
             Text(
-              DateFormat('M月d日 EEEE', 'zh_CN').format(DateTime.now()),
-              style: const TextStyle(
-                fontSize: 13,
-                color: AppColors.textSecondary,
+              DateFormat.MMMMEEEEd(
+                Localizations.localeOf(context).toLanguageTag(),
+              ).format(DateTime.now()),
+              style: TextStyle(
+                fontSize: AppTypography.bodySm,
+                color: palette.textSecondary,
               ),
             ),
           ],
         ),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sp12,
+            vertical: AppSpacing.sp6,
+          ),
           decoration: BoxDecoration(
             color: phase.color.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(100),
+            borderRadius: AppRadius.circular(context, AppRadiusToken.pill),
           ),
           child: Row(
             children: [
               Icon(Icons.circle, size: 8, color: phase.color),
-              const SizedBox(width: 6),
+              const SizedBox(width: AppSpacing.sp6),
               Text(
-                phase.label,
+                phase.l10nLabel,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: AppTypography.caption,
                   fontWeight: FontWeight.w600,
                   color: phase.color,
                 ),
@@ -117,19 +213,20 @@ class CareScreen extends StatelessWidget {
   }
 
   Widget _phaseCareCard(
+    BuildContext context,
     CyclePhase phase,
     int daysLeft,
     PhaseCare care,
-    Map<String, String> fieldOf,
+    ColorPalette palette,
   ) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(AppSpacing.chartCardPad),
       decoration: BoxDecoration(
-        color: AppColors.bgCard,
-        borderRadius: BorderRadius.circular(24),
+        color: Theme.of(context).cardColor,
+        borderRadius: AppRadius.circular(context, AppRadiusToken.xl),
         boxShadow: [
           BoxShadow(
-            color: AppColors.rosePrimary.withValues(alpha: 0.08),
+            color: palette.rosePrimary.withValues(alpha: 0.08),
             blurRadius: 28,
             offset: const Offset(0, 8),
             spreadRadius: -6,
@@ -143,168 +240,303 @@ class CareScreen extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '${phase.label}关怀',
-                  style: const TextStyle(
-                    fontSize: 17,
+                  tr('{phase}关怀', {'phase': phase.l10nLabel}),
+                  style: TextStyle(
+                    fontSize: AppTypography.h2,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
+                    color: palette.textPrimary,
                   ),
                 ),
               ),
               Text(
-                daysLeft > 0 ? '本阶段还剩 $daysLeft 天' : '按身体感受来就好',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
+                daysLeft > 0
+                    ? tr('本阶段还剩 {n} 天', {'n': daysLeft})
+                    : tr('按身体感受来就好'),
+                style: TextStyle(
+                  fontSize: AppTypography.caption,
+                  color: palette.textSecondary,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.sp12),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sp12,
+              vertical: AppSpacing.sp12,
+            ),
             decoration: BoxDecoration(
               color: phase.color.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: AppRadius.circular(context, AppRadiusToken.md),
             ),
             child: Row(
               children: [
-                Icon(Icons.favorite_rounded, size: 16, color: phase.color),
-                const SizedBox(width: 8),
+                Icon(
+                  Icons.favorite_rounded,
+                  size: AppIconSize.sm,
+                  color: phase.color,
+                ),
+                const SizedBox(width: AppSpacing.sp8),
                 Expanded(
                   child: Text(
-                    care.highlight,
-                    style: const TextStyle(
-                      fontSize: 13,
+                    tr(care.highlight),
+                    style: TextStyle(
+                      fontSize: AppTypography.bodySm,
                       fontWeight: FontWeight.w500,
-                      color: AppColors.textPrimary,
+                      color: palette.textPrimary,
                     ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          ...careDimensions.map((dim) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: dim.$3.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(dim.$2, size: 18, color: dim.$3),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          dim.$1,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          fieldOf[dim.$1]!,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: AppColors.textSecondary,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
         ],
       ),
     );
   }
 
-  Widget _todayMythCard(BuildContext context, Myth myth) {
+  /// 科普卡片（复用今日去谣 + mythFeedback 反馈）。
+  Widget _scienceCard(BuildContext context, Myth myth, ColorPalette palette) {
+    final feedback = CycleService.instance.mythFeedbackFor(myth.id);
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(AppSpacing.chartCardPad),
       decoration: BoxDecoration(
-        color: AppColors.bgCard,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppColors.borderSubtle),
+        color: Theme.of(context).cardColor,
+        borderRadius: AppRadius.circular(context, AppRadiusToken.xl),
+        border: Border.all(color: palette.borderSubtle),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.amber.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(100),
-                ),
-                child: Text(
-                  '今日去谣 · ${myth.category}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.orange.shade700,
+              // 分类标签宽度随内容变化，长分类名 + 右侧「每日一条」在窄屏上
+              // 会挤爆一行（真机实测 RenderFlex 右侧溢出 3.0px），
+              // 因此标签放进 Expanded 内左对齐并允许省略号收敛。
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.amber.withValues(alpha: 0.15),
+                      borderRadius: AppRadius.circular(
+                        context,
+                        AppRadiusToken.pill,
+                      ),
+                    ),
+                    child: Text(
+                      tr('今日科普 · {category}', {
+                        'category': tr(myth.category),
+                      }),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: AppTypography.micro,
+                        fontWeight: FontWeight.w600,
+                        color: palette.amber,
+                      ),
+                    ),
                   ),
                 ),
               ),
-              const Spacer(),
-              const Text(
-                '每日一条',
-                style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+              const SizedBox(width: AppSpacing.sp8),
+              Text(
+                tr('每日一条'),
+                style: TextStyle(
+                  fontSize: AppTypography.micro,
+                  color: palette.textTertiary,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.sp12),
           Text(
-            myth.myth,
-            style: const TextStyle(
-              fontSize: 16,
+            tr(myth.myth),
+            style: TextStyle(
+              fontSize: AppTypography.h2,
               fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
+              color: palette.textPrimary,
               decoration: TextDecoration.lineThrough,
-              decorationColor: AppColors.textTertiary,
+              decorationColor: palette.textTertiary,
             ),
           ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.tonal(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => MythDetailScreen(myth: myth)),
-              ),
-              child: const Text('看真相'),
+          const SizedBox(height: AppSpacing.sp8),
+          Text(
+            tr(myth.truth),
+            style: TextStyle(
+              fontSize: AppTypography.bodySm,
+              height: 1.5,
+              color: palette.textSecondary,
             ),
+          ),
+          const SizedBox(height: AppSpacing.sp12),
+          // 用 Wrap 代替 Row + Spacer：窄屏或大字号时按钮自动换行，
+          // 不会出现右侧溢出警示条压住「看真相」按钮。
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _feedbackButton(
+                    context,
+                    myth.id,
+                    1,
+                    tr('有用'),
+                    Icons.thumb_up_alt_outlined,
+                    feedback == 1,
+                    palette,
+                  ),
+                  const SizedBox(width: AppSpacing.sp8),
+                  _feedbackButton(
+                    context,
+                    myth.id,
+                    -1,
+                    tr('没用'),
+                    Icons.thumb_down_alt_outlined,
+                    feedback == -1,
+                    palette,
+                  ),
+                ],
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => MythDetailScreen(myth: myth),
+                  ),
+                ),
+                icon: const Icon(Icons.read_more, size: 16),
+                label: Text(
+                  tr('看真相'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _entryTiles(BuildContext context) {
+  Widget _feedbackButton(
+    BuildContext context,
+    String id,
+    int value,
+    String label,
+    IconData icon,
+    bool selected,
+    ColorPalette palette,
+  ) {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: selected ? palette.roseAccent : palette.textSecondary,
+        side: BorderSide(
+          color: selected ? palette.rosePrimary : palette.borderSubtle,
+        ),
+        // 收紧内边距：让「有用 / 没用 / 看真相」三个按钮能挤在同一行，
+        // 避免窄屏换行或溢出（原实现在小屏上右侧溢出 3.0px）。
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        minimumSize: const Size(0, 36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.circular(context, AppRadiusToken.pill),
+        ),
+      ),
+      onPressed: () =>
+          CycleService.instance.setMythFeedback(id, selected ? 0 : value),
+      icon: Icon(icon, size: 15),
+      label: Text(label, style: const TextStyle(fontSize: 12)),
+    );
+  }
+
+  /// 饮食与情绪调节卡片（按当前阶段筛选，数据不足回退 fallbackCare）。
+  Widget _careCards(
+    BuildContext context,
+    CyclePhase phase,
+    PhaseCare care,
+    ColorPalette palette,
+  ) {
+    final fieldOf = <String, String>{'饮食': care.diet, '情绪': care.mood};
+    final items = careDimensions
+        .where((d) => d.$1 == '饮食' || d.$1 == '情绪')
+        .toList();
+    return Column(
+      children: items.map((dim) {
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(AppSpacing.compactPad),
+          decoration: BoxDecoration(
+            color: Theme.of(context).cardColor,
+            borderRadius: AppRadius.circular(context, AppRadiusToken.lg),
+            border: Border.all(color: palette.borderSubtle),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: dim.$3.withValues(alpha: 0.12),
+                  borderRadius: AppRadius.circular(context, AppRadiusToken.sm),
+                ),
+                child: Icon(dim.$2, size: AppIconSize.md, color: dim.$3),
+              ),
+              const SizedBox(width: AppSpacing.sp12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr('{phase} · {dimension}', {
+                        'phase': phase.l10nLabel,
+                        'dimension': tr(dim.$1),
+                      }),
+                      style: TextStyle(
+                        fontSize: AppTypography.bodySm,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sp4),
+                    Text(
+                      tr(fieldOf[dim.$1] ?? ''),
+                      style: TextStyle(
+                        fontSize: AppTypography.bodySm,
+                        color: palette.textSecondary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _entryTiles(BuildContext context, ColorPalette palette) {
     final items = [
       _Entry(
-        '月经去谣',
-        '破除常见误区',
+        tr('月经去谣'),
+        tr('破除常见误区'),
         Icons.lightbulb_outline_rounded,
-        AppColors.amber,
+        palette.amber,
         () {
           Navigator.of(
             context,
@@ -312,8 +544,8 @@ class CareScreen extends StatelessWidget {
         },
       ),
       _Entry(
-        '饮食建议',
-        '当前阶段怎么吃',
+        tr('饮食建议'),
+        tr('当前阶段怎么吃'),
         Icons.restaurant_outlined,
         const Color(0xFF5B9A8B),
         () {
@@ -323,10 +555,10 @@ class CareScreen extends StatelessWidget {
         },
       ),
       _Entry(
-        '女生注意',
-        '卫生、休息与就医',
+        tr('女生注意'),
+        tr('卫生、休息与就医'),
         Icons.favorite_outline,
-        AppColors.rosePrimary,
+        palette.rosePrimary,
         () {
           Navigator.of(
             context,
@@ -334,10 +566,10 @@ class CareScreen extends StatelessWidget {
         },
       ),
       _Entry(
-        '提醒设置',
-        '经期 / 易孕期提醒',
+        tr('提醒设置'),
+        tr('经期 / 易孕期提醒'),
         Icons.notifications_outlined,
-        AppColors.periwinkle,
+        palette.periwinkle,
         () {
           Navigator.of(context).push(
             MaterialPageRoute(
@@ -349,46 +581,51 @@ class CareScreen extends StatelessWidget {
     ];
     return GridView.count(
       crossAxisCount: 2,
-      mainAxisSpacing: 10,
-      crossAxisSpacing: 10,
+      mainAxisSpacing: AppSpacing.sp12,
+      crossAxisSpacing: AppSpacing.sp12,
       childAspectRatio: 1.45,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       children: items
           .map(
-            (e) => GestureDetector(
+            (e) => AppPressable(
               onTap: e.onTap,
               child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.sp16,
+                  AppSpacing.sp12,
+                  AppSpacing.sp16,
+                  AppSpacing.sp12,
+                ),
                 decoration: BoxDecoration(
-                  color: AppColors.bgCard,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppColors.borderSubtle),
+                  color: Theme.of(context).cardColor,
+                  borderRadius: AppRadius.circular(context, AppRadiusToken.lg),
+                  border: Border.all(color: palette.borderSubtle),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(e.icon, color: e.color, size: 22),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.sp8),
                     Text(
                       e.title,
-                      style: const TextStyle(
-                        fontSize: 14,
+                      style: TextStyle(
+                        fontSize: AppTypography.body,
                         height: 1.2,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                        color: palette.textPrimary,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: AppSpacing.titleGap),
                     Text(
                       e.subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11,
+                      style: TextStyle(
+                        fontSize: AppTypography.micro,
                         height: 1.2,
-                        color: AppColors.textSecondary,
+                        color: palette.textSecondary,
                       ),
                     ),
                   ],

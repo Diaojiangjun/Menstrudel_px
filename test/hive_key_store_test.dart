@@ -117,5 +117,54 @@ void main() {
       expect(config?.mode, HiveKeyMode.device);
       expect(storage.values.containsKey('zhixu.hive.key'), isFalse);
     });
+
+    test('生物识别副本可在 PIN 模式下解包同一 DEK，关闭后失效', () async {
+      final storage = FakeSecureStorage();
+      final first = HiveKeyStore(storage: storage, iterations: 1000);
+      final key = await first.unlockWithDevice();
+      await first.wrapWithPin('123456');
+      await first.enableBiometricWrap();
+      expect(await first.hasBiometricWrap(), isTrue);
+
+      // 冷启动：仍是 PIN 模式，但生物识别副本可独立解包。
+      final second = HiveKeyStore(storage: storage, iterations: 1000);
+      expect(await second.resolveUnlockMode(), HiveUnlockMode.pin);
+      expect(await second.unlockWithBiometric(), equals(key));
+
+      await second.clearBiometricWrap();
+      expect(await second.hasBiometricWrap(), isFalse);
+      await expectLater(
+        second.unlockWithBiometric(),
+        throwsA(isA<StateError>()),
+      );
+      // 删除副本不影响 PIN 解锁。
+      expect(
+        await HiveKeyStore(
+          storage: storage,
+          iterations: 1000,
+        ).unlockWithPin('123456'),
+        equals(key),
+      );
+    });
+
+    test('未启用生物识别时 unlockWithBiometric 抛 StateError', () async {
+      final storage = FakeSecureStorage();
+      final keyStore = HiveKeyStore(storage: storage, iterations: 1000);
+      await expectLater(
+        keyStore.unlockWithBiometric(),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('clearVault 会同时清除生物识别副本', () async {
+      final storage = FakeSecureStorage();
+      final keyStore = HiveKeyStore(storage: storage, iterations: 1000);
+      await keyStore.unlockWithDevice();
+      await keyStore.enableBiometricWrap();
+      expect(await keyStore.hasBiometricWrap(), isTrue);
+
+      await keyStore.clearVault();
+      expect(await keyStore.hasBiometricWrap(), isFalse);
+    });
   });
 }

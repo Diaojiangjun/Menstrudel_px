@@ -14,14 +14,18 @@
 | `PainLevel` | enum | 痛感等级 | 以 `int` 索引存入 `DailyLog.painLevel` |
 | `Mood` | enum | 内置情绪标签 | 以标签文本存入 `DailyLog.moods` |
 | `Symptom` | enum | 内置症状标签 | 以标签文本存入 `DailyLog.symptoms` |
+| `CervicalMucus` | enum | 宫颈粘液性状（备孕） | 以 `int` 索引存入 `DailyLog.cervicalMucus` |
+| `LhTest` | enum | 排卵试纸结果（备孕） | 以 `int` 索引存入 `DailyLog.lhTest` |
+| `AppMode` | enum | 使用模式（普通/备孕/避孕） | 以字符串键存入 `CycleSettings.appMode` |
+| `Medication` | class | 服药提醒计划 | 以 JSON 数组存入 `CycleSettings.medications` |
 | `CyclePhase` | enum | 周期阶段 | 不持久化（派生） |
 | `Period` | class | 一次完整经期 | 不持久化（派生） |
-| `DailyLog` | class | 一天的记录 | AES 加密 Hive `dailyLogsEnc`，JSON 字符串 |
+| `DailyLog` | class | 一天的记录 | SQLCipher 加密 SQLite `zhixu_secure.db` 的 `daily_logs` 表，JSON 字符串 |
 | `PeriodPredictionResult` | class | 下次经期预测 | 不持久化 |
 | `PredictedCycle` | class | 本轮各阶段关键日 | 不持久化 |
 | `CycleStats` | class | 周期长度统计 | 不持久化 |
 | `PeriodStats` | class | 经期长度统计 | 不持久化 |
-| `CycleSettings` | class | 用户设置 | AES 加密 Hive `settingsEnc`，JSON 字符串 |
+| `CycleSettings` | class | 用户设置 | SQLCipher 加密 SQLite `zhixu_secure.db` 的 `app_settings` 表，JSON 字符串 |
 | `BmiResult` | class | BMI 值 / 分类 / 颜色 | 不持久化 |
 | `CycleAnomaly` | class | 异常提醒条目 | 不持久化 |
 
@@ -58,7 +62,9 @@
 
 ### 2.4 `Symptom` 症状
 
-`breastTenderness` 乳房胀痛、`headache` 头痛、`acne` 痘痘、`bloating` 腹胀、`fatigue` 乏力、`insomnia` 失眠、`cravings` 食欲增加、`backache` 腰酸、`dizziness` 头晕、`nausea` 恶心。每个值带 `label` 与 `color`。
+`breastTenderness` 乳房胀痛、`headache` 头痛、`acne` 痘痘、`bloating` 腹胀、`fatigue` 乏力、`insomnia` 失眠、`cravings` 食欲增加、`backache` 腰酸、`dizziness` 头晕、`nausea` 恶心、`abdominalPain` 腹痛、`jointPain` 关节痛、`diarrhea` 腹泻、`constipation` 便秘、`hotFlash` 潮热、`palpitations` 心悸、`edema` 水肿。每个值带 `label` 与 `color`。
+
+> 新增症状一律**追加在枚举末尾**：旧记录可能用下标存储，插入中间会导致历史数据错位。
 
 ### 2.5 `CyclePhase` 周期阶段
 
@@ -126,8 +132,14 @@ class DailyLog {
   final PainLevel painLevel;    // 默认 PainLevel.none
   final Set<String> moods;      // 默认 {}
   final Set<String> symptoms;   // 默认 {}
+  final Map<String, int> symptomIntensity; // 症状→1 轻/2 中/3 重，缺省按 1
   final double? weight;         // 可选，kg
   final String? note;           // 可选备注
+  final bool clots;             // 默认 false，是否有血块
+  final double? bbt;            // 可选，基础体温 ℃
+  final double? sleepHours;     // 可选，睡眠时长（小时）
+  final CervicalMucus? cervicalMucus; // 可选，宫颈粘液
+  final LhTest? lhTest;         // 可选，排卵试纸
   final DateTime createdAt;     // 默认 DateTime.now()
 }
 ```
@@ -135,10 +147,11 @@ class DailyLog {
 | 成员 | 说明 |
 |---|---|
 | `bool get isPeriod` | `flow != FlowRate.none` |
-| `toJson()` | `date/createdAt` 为 ISO8601；`flow/painLevel` 为索引；`moods/symptoms` 为字符串数组 |
-| `fromJson()` | 兼容旧索引与标签文本；缺失字段使用默认值 |
+| `toJson()` | `date/createdAt` 为 ISO8601；`flow/painLevel/cervicalMucus/lhTest` 为索引；`moods/symptoms` 为字符串数组；`symptomIntensity` 为 `标签→强度`；`clots/bbt/sleepHours` 直接写入 |
+| `intensityOf(label)` | 返回 1–3；未记录强度时按「轻」处理 |
+| `fromJson()` | 兼容旧索引与标签文本；缺失的新字段回落 `false` / `null`，旧备份可直接恢复 |
 
-**持久化键**：`StorageService` 使用 `date.toIso8601String().split('T').first`（即 `yyyy-MM-dd`）作为 Hive key，因此**同一天只有一条记录**，重复保存会覆盖。
+**持久化键**：`StorageService` 以 `date.toIso8601String().split('T').first`（即 `yyyy-MM-dd`）作为 SQLCipher 表 `daily_logs` 的主键，因此**同一天只有一条记录**，重复保存会覆盖。
 
 ```mermaid
 sequenceDiagram
@@ -203,6 +216,9 @@ class Period {
 | `ovulationDay` | 排卵日 |
 | `lutealStart` | 排卵日 + 2 天 |
 | `nextPeriodStart` | 下次经期首日（最近经期首日 + 平均周期长度） |
+| `ovulationSource` | 排卵日来源：`predicted` / `lhTest` / `bbt`，默认 `predicted` |
+
+> 排卵日优先来自排卵试纸或基础体温记录，详见 `CyclePhasePredictor`；`isOvulationObserved` 表示是否来自真实记录。
 
 ### 7.1 `getPhaseForDate(DateTime date)`
 
@@ -295,6 +311,7 @@ flowchart TD
 | `defaultCycleLength` | `int` | `28` | 平均周期长度（引导页 / 设置页 / 预测回退） |
 | `defaultPeriodLength` | `int` | `5` | 平均经期长度 |
 | `usePinLock` | `bool` | `true` | 兼容字段，当前路由不使用 |
+| `biometricLockEnabled` | `bool` | `false` | 是否允许用系统生物识别快速解锁（需先设置 PIN；DEK 副本在安全存储） |
 | `pinConfigured` | `bool` | `false` | 本机是否已设置 PIN；凭据本身在系统安全存储 |
 | `pinCode` | `String?` | `null` | **旧版**明文 PIN，仅用于迁移；新设置 PIN 后清空 |
 | `pinSalt` | `String?` | `null` | 旧版 Hive 盐，仅迁移期间存在；正常为 `null` |
@@ -309,16 +326,27 @@ flowchart TD
 | `ovulationReminderEnabled` | `bool` | `false` | 排卵日提醒 |
 | `pmsReminderEnabled` | `bool` | `false` | PMS 关怀 |
 | `dailyTipReminderEnabled` | `bool` | `false` | 每日健康一句 |
+| `logReminderEnabled` | `bool` | `false` | 每日记录提醒（当天未记录时提醒） |
+| `logReminderHour` / `logReminderMinute` | `int` | `21` / `0` | 记录提醒时间 |
+| `quietHoursEnabled` | `bool` | `true` | 是否启用静默时段 |
+| `quietStartHour` / `quietEndHour` | `int` | `22` / `8` | 静默时段（支持跨零点），落在其中的提醒顺延到结束时刻 |
+| `dismissedAnomalyIds` | `List<String>` | `[]` | 用户「不再提示」的异常 id |
 | `onboardingDone` | `bool` | `false` | 是否完成首次引导 |
 | `username` | `String?` | `null` | 昵称（首页问候） |
 | `heightCm` | `double?` | `null` | 身高（BMI） |
-| `lastFlowRate` | `FlowRate?` | `null` | 上次流量，作为新记录默认值 |
-| `lastPainLevel` | `PainLevel?` | `null` | 上次痛感，作为新记录默认值 |
+| `lastFlowRate` | `FlowRate?` | `null` | 上次流量（历史字段，已不再作为新记录默认值） |
+| `lastPainLevel` | `PainLevel?` | `null` | 上次痛感（历史字段，已不再作为新记录默认值） |
 | `favoriteMythIds` | `List<String>` | `[]` | 收藏的科普 id |
 | `customMoods` | `List<String>` | `[]` | 自定义情绪标签 |
 | `customSymptoms` | `List<String>` | `[]` | 自定义症状标签 |
 | `privacyAccepted` | `bool` | `false` | 是否已确认隐私弹窗 |
 | `mythFeedback` | `Map<String,int>` | `{}` | 科普反馈：1 有用 / -1 没用 / 0 未反馈 |
+| `appMode` | `String` | `'normal'` | 使用模式：`normal` / `tryingToConceive` / `avoidingPregnancy`；未知值回落 `normal` |
+| `medications` | `List<Medication>` | `[]` | 服药提醒计划（名称/剂量/时间/开关），最多排 10 条本地通知 |
+| `webdavUrl` | `String` | `''` | WebDAV 目录地址（不含文件名） |
+| `webdavUsername` | `String` | `''` | WebDAV 用户名 |
+| `webdavLastSyncEpochMs` | `int?` | `null` | 上次成功上传 / 恢复时间（epoch 毫秒） |
+| `language` | `String` | `'zh'` | 界面语言：`system` / `zh` / `zh_TW` / `en`；未知值按跟随系统处理 |
 
 ### 9.2 序列化
 
@@ -328,6 +356,7 @@ flowchart TD
 - `bool get hasPin`：`pinConfigured`、旧版 `pinHash` 或更早的 `pinCode` 任一成立即视为已设置 PIN。
 - PIN 的 salt / hash / version 与失败退避状态实际保存在 `FlutterSecureStorage`（Android Keystore / iOS Keychain），不进入 Hive。
 - Hive 数据密钥（DEK）同样不进入 Hive：由 PIN 派生 KEK 或设备 KEK 包装后保存在安全存储。
+- WebDAV 密码与同步密码**不在** `CycleSettings` 中，只存 `FlutterSecureStorage`（`zhixu.webdav.*`）；`toJson()` 不包含任何密码字段。
 
 ---
 

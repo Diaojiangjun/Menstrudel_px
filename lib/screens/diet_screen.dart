@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import '../data/phase_care_data.dart';
+import '../l10n/l10n.dart';
+import '../l10n/labels.dart';
 import '../services/cycle_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/content_frame.dart';
 
 class DietScreen extends StatelessWidget {
   const DietScreen({super.key});
@@ -20,86 +23,92 @@ class DietScreen extends StatelessWidget {
     ];
 
     return Scaffold(
-      backgroundColor: AppColors.bgPage,
+      backgroundColor: AppColors.of(context).bgPage,
       appBar: AppBar(
-        title: const Text('饮食建议'),
-        backgroundColor: AppColors.bgPage,
+        title: Text(tr('饮食建议')),
+        backgroundColor: AppColors.of(context).bgPage,
         elevation: 0,
         scrolledUnderElevation: 0,
-        foregroundColor: AppColors.textPrimary,
+        foregroundColor: AppColors.of(context).textPrimary,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: AppColors.bgCard,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.rosePrimary.withValues(alpha: 0.08),
-                      blurRadius: 28,
-                      offset: const Offset(0, 8),
-                      spreadRadius: -6,
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: phase.color.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(100),
-                          ),
-                          child: Text(
-                            phase.label,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: phase.color,
+        child: ContentFrame(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: AppColors.of(context).bgCard,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.rosePrimary.withValues(alpha: 0.08),
+                        blurRadius: 28,
+                        offset: const Offset(0, 8),
+                        spreadRadius: -6,
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: phase.color.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(100),
+                            ),
+                            child: Text(
+                              phase.l10nLabel,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: phase.color,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      care.diet,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        height: 1.6,
-                        color: AppColors.textPrimary,
+                        ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      Text(
+                        tr(care.diet),
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.6,
+                          color: AppColors.of(context).textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                '通用饮食原则',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
+                const SizedBox(height: 20),
+                Text(
+                  tr('通用饮食原则'),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.of(context).textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              ...generalTips.map((tip) => Container(
+                const SizedBox(height: 12),
+                ...generalTips.map(
+                  (tip) => Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: AppColors.bgCard,
+                      color: AppColors.of(context).bgCard,
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: AppColors.borderSubtle),
+                      border: Border.all(
+                        color: AppColors.of(context).borderSubtle,
+                      ),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -119,20 +128,20 @@ class DietScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                tip.$1,
-                                style: const TextStyle(
+                                tr(tip.$1),
+                                style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
-                                  color: AppColors.textPrimary,
+                                  color: AppColors.of(context).textPrimary,
                                 ),
                               ),
                               const SizedBox(height: 3),
                               Text(
-                                tip.$2,
-                                style: const TextStyle(
+                                tr(tip.$2),
+                                style: TextStyle(
                                   fontSize: 13,
                                   height: 1.45,
-                                  color: AppColors.textSecondary,
+                                  color: AppColors.of(context).textSecondary,
                                 ),
                               ),
                             ],
@@ -140,16 +149,18 @@ class DietScreen extends StatelessWidget {
                         ),
                       ],
                     ),
-                  )),
-              const SizedBox(height: 8),
-              const Text(
-                '科普内容仅供了解，不构成医疗建议；如有不适请就医。',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textTertiary,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  tr('科普内容仅供了解，不构成医疗建议；如有不适请就医。'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.of(context).textTertiary,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

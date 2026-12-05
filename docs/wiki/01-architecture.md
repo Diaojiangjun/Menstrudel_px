@@ -244,6 +244,11 @@ Menstrudel_px/
 │   ├── data/
 │   │   ├── myth_data.dart             # 去谣科普条目 + 今日科普索引
 │   │   └── phase_care_data.dart       # 四阶段关怀文案 + 回退文案
+│   ├── l10n/
+│   │   ├── l10n.dart                  # 全局当前语言、resolve、tr() 取词
+│   │   ├── app_strings.dart           # 合并各域词典，缺词回落中文
+│   │   ├── labels.dart                # 枚举展示标签（.l10nLabel）
+│   │   └── strings_*.dart             # 按功能域拆分的 en / tw 词典
 │   ├── models/
 │   │   └── cycle_models.dart          # 枚举、DailyLog、CycleSettings、预测/统计模型
 │   ├── screens/
@@ -317,6 +322,7 @@ Menstrudel_px/
 | 通知时区固定 | `Asia/Shanghai` | 中文用户排程稳定；跨时区用户有偏差 |
 | 原生小组件由 App 驱动刷新 | `updatePeriodMillis = 0`，`CycleService.refresh()` 时推送 | 数据实时；App 未运行时不自动更新 |
 | PIN 安全存储 | `PinCredentialStore` + `flutter_secure_storage`；Hive 仅 `pinConfigured` 与失败计数 | PBKDF2-HMAC-SHA256 + 随机盐；凭据在系统安全存储；旧数据自动迁移；失败退避 + 后台重锁 |
+| 多语言 | 中文原文即词典 key；`tr('中文')` 查 en / tw，缺词回落；`CycleSettings.language` 切换后重建 `MaterialApp` | 支持简中 / 繁中 / English；迁移成本低、不会出现空文案；枚举 `label` 仍作为历史数据存储 key |
 
 ---
 

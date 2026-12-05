@@ -8,10 +8,13 @@
 
 | 服务 | 文件 | 实例形态 | 核心职责 |
 |---|---|---|---|
-| `StorageService` | `storage_service.dart` | 工厂单例 | Hive 读写 `DailyLog` 与 `CycleSettings` |
+| `StorageService` | `storage_service.dart` | 工厂单例 | SQLCipher 加密 SQLite + 内存缓存，读写 `DailyLog` 与 `CycleSettings` |
 | `CycleService` | `cycle_service.dart` | 静态单例 + `ChangeNotifier` | 业务编排、派生计算、通知排程、小组件刷新、UI 广播 |
 | `NotificationService` | `notification_service.dart` | 静态单例 | 6 类本地通知的初始化、授权、排程、取消 |
-| `ExportService` | `export_service.dart` | 全静态 | CSV 导出/导入、JSON 全量备份/恢复 |
+| `ExportService` | `export_service.dart` | 全静态 | CSV 导出/导入、JSON 全量备份、AES-GCM 加密备份（`.zhixu`） |
+| `WebDavService` | `webdav_service.dart` | 静态单例 | WebDAV 连接测试、加密备份上传 / 下载（仅手动触发） |
+| `WebDavCredentialStore` | `webdav_credential_store.dart` | 接口 + `SecureWebDavCredentialStore` | WebDAV 密码 / 同步密码的安全存储读写与清除 |
+| `AiAnalysisReportService` | `ai_analysis_report_service.dart` | 全静态 | AI 智能分析 PDF 生成、保存与系统分享 |
 | `ReportService` | `report_service.dart` | 全静态 | 生成中文 PDF 周期健康报告并落盘 |
 | `WidgetController` | `widget_controller.dart` | 静态单例 | 通过 `home_widget` 写数据并刷新 Android 小组件 |
 | `AuthService` | `auth_service.dart` | 普通类（多处 new） | PIN 校验（PBKDF2 + 安全存储）、设置、修改、关闭、失败退避 |
@@ -30,40 +33,45 @@
 
 ```dart
 class StorageService {
-  static const String _logsBoxName = 'dailyLogsEnc';
-  static const String _settingsBoxName = 'settingsEnc';
-  static const String _legacyLogsBoxName = 'dailyLogs';
-  static const String _legacySettingsBoxName = 'settings';
+  static const String _dbFileName = 'zhixu_secure.db';
+  static const String _migrationMetaKey = 'hive_migrated';
   static final StorageService _instance = StorageService._internal();
   factory StorageService() => _instance;
-  Box<String>? _logsBox;
-  Box<String>? _settingsBox;
+
+  SecureStore? _store;                 // 生产：SqlCipherStore；测试：MemoryStore
+  final Map<String, DailyLog> _logs;   // 启动时一次性载入
+  CycleSettings? _settings;
 }
 ```
 
-- 两个加密 Box 的值类型均为 `String`，内部是 JSON。
-- `init({List<int>? dataKey})`：`Hive.initFlutter()` → 使用已解锁的 DEK（或回退到 `HiveKeyStore.unlockWithDevice()`）→ `HiveAesCipher` 打开 `dailyLogsEnc` / `settingsEnc` → 迁移旧 Box。
-- 旧版 `dailyLogs` / `settings` 会先复制到加密 Box，复制成功后再删除；失败时回退到旧 Box，下次启动重试。
-- 数据密钥（DEK）由 PIN 派生 KEK 或设备 KEK 包装后保存在 `flutter_secure_storage`，不写入 Hive 或备份。
-- 配置 PIN 时，启动必须先通过 `LockScreen(bootstrap: true)` 解包 DEK，再调用 `StorageService.init()`。
+- 生产后端 [secure_store.dart](../../lib/services/secure_store.dart)：`SqlCipherStore`（`sqflite_sqlcipher`）把日志 / 设置写入加密 SQLite；表为 `daily_logs(date,payload)`、`app_settings(id,payload)`、`meta(key,value)`。
+- SQLCipher 密码 = 已解锁的 Hive 数据密钥（Base64），因此 PIN / 生物识别 / 设备 KEK 的密钥体系保持原样。
+- 读接口保持同步：`init()` 打开数据库后一次性载入内存缓存；`getLog/getAllLogs/getSettings` 直接读缓存。
+- 写接口先更新缓存再写库（write-through），页面无需改为异步读取。
+- 首次启动自动迁移旧版 Hive Box：明文 `dailyLogs` / `settings` 先读，加密 `dailyLogsEnc` / `settingsEnc` 覆盖；迁移成功后写 `meta.hive_migrated` 并删除旧 Box；失败保留旧 Box 并在启动错误页提示，避免静默丢数据。
+- 后续启动检测到 `hive_migrated` 标记后不再初始化 Hive，Hive 仅作为一次性迁移来源保留依赖。
 
 ### 2.2 方法
 
 | 方法 | 行为 |
 |---|---|
-| `saveLog(DailyLog)` | key = `yyyy-MM-dd`，value = `jsonEncode(log.toJson())`，同日覆盖 |
-| `getLog(DateTime)` | 读单日；解析失败返回 `null` |
-| `getAllLogs()` | 遍历所有 value，逐条解析；失败条目跳过 |
-| `deleteLog(DateTime)` | 删除对应日期 key |
-| `getSettings()` | 读取 `settings` key；不存在或解析失败返回 `CycleSettings()` 默认值 |
-| `saveSettings(CycleSettings)` | 覆盖写入 `settings` key |
+| `init({List<int>? dataKey, String? hivePath})` | 打开 SQLCipher 库 → 迁移旧 Hive（如需）→ 载入缓存 |
+| `saveLog(DailyLog)` | 更新缓存 + `INSERT OR REPLACE`，key = `yyyy-MM-dd` |
+| `getLog(DateTime)` | 从缓存读单日 |
+| `getAllLogs()` | 返回缓存中的全部日志 |
+| `deleteLog(DateTime)` | 删除缓存与数据库行 |
+| `getSettings()` | 返回缓存设置；载入时解析失败回落默认值 |
+| `saveSettings(CycleSettings)` | 更新缓存 + 覆盖写入 `app_settings` |
+| `clearAll()` | 清空日志 / 设置行与缓存（保留库文件） |
+| `wipe()` | 关闭并删除 SQLCipher 库，同时清理旧 Hive Box |
 
 ### 2.3 注意
 
-- Box 未初始化时使用 `?.`，操作会静默不生效（正常启动流程不会出现）。
-- 没有 schema 版本号；兼容性完全依赖模型的 `fromJson` 默认值。
-- PIN 凭据不在此层：Hive 只保存 `pinConfigured` 标记；salt / hash 与失败退避状态都在系统安全存储。
-- `saveLogs` 使用一次 `putAll` 批量写入；Hive 跨 Box 仍没有数据库级事务，恢复前会生成 `pre_restore` 备份兜底。
+- 测试通过 `StorageService.debugStoreFactory` 注入 `MemoryStore`，不依赖 SQLCipher 原生插件；`debugReset()` 清理单例缓存。
+- 未初始化时写操作仅更新内存缓存（正常启动流程不会出现）。
+- 模型兼容性仍依赖各自 `fromJson` 的默认值；数据库 schema 版本见 `SqlCipherStore.schemaVersion`。
+- PIN 凭据不在此层：数据库只保存 `pinConfigured` 标记；salt / hash 与失败退避状态都在系统安全存储。
+- 恢复备份前仍会生成 `pre_restore` 备份；SQLCipher 库内批量写入使用 batch。
 
 ---
 
@@ -349,28 +357,33 @@ flowchart TD
 ```dart
 static const int _lutealPhaseLength = 14;
 
-ovulationDayOffset = averageCycleLength - 14;
-ovulationDay      = lastPeriodStartDate + (ovulationDayOffset - 1) 天;
-fertileStart      = ovulationDay - 5 天;
-lutealStart       = ovulationDay + 2 天;
-follicularStart   = lastPeriodStartDate + averagePeriodDuration 天;
-nextPeriodStart   = lastPeriodStartDate + averageCycleLength 天;
+predictedOvulation = lastPeriodStartDate + (averageCycleLength - 14) 天;
+// 优先用真实记录：排卵试纸 → 基础体温 → 回落 predictedOvulation
+fertileStart       = ovulationDay - 5 天;
+lutealStart        = ovulationDay + 2 天;
+follicularStart    = lastPeriodStartDate + averagePeriodDuration 天;
+nextPeriodStart    = lastPeriodStartDate + averageCycleLength 天;
 ```
 
+- **排卵日来源** `OvulationSource`：
+  1. `lhTest`：周期内最近一次「强阳」当天；只有「阳性」则按次日估算；
+  2. `bbt`：连续 3 天基础体温 ≥ 前 6 天均值 + 0.2℃，取升温前一天；
+  3. `predicted`：无有效记录时按「平均周期 - 14 天」反推。
+- 检测窗口限定在当前周期 `[最近经期首日, 首日 + 平均周期)`，周期外记录不参与。
 - **黄体期固定 14 天**：这是从 Menstrudel 移植的简化模型，仅适用于自然周期。
-- 示例：周期 28 天、经期 5 天 → 排卵日 = 首日 + 13 天，易孕期 = 首日 + 8 天起，黄体期 = 首日 + 15 天起，下次经期 = 首日 + 28 天。
+- 示例：周期 28 天、经期 5 天 → 排卵日 = 首日 + 14 天，易孕期 = 首日 + 9 天起，黄体期 = 首日 + 16 天起，下次经期 = 首日 + 28 天。
 - 不处理服用避孕药、多囊、产后等特殊周期。
 
 ```mermaid
 flowchart LR
     A["最近经期首日<br/>D0"] --> B["经期结束<br/>D0 + 经期长度"]
     A --> C["易孕期开始<br/>排卵日 - 5"]
-    C --> D["排卵日<br/>D0 + 周期长度 - 15"]
+    C --> D["排卵日<br/>试纸 / 体温 / 预测"]
     D --> E["黄体期开始<br/>排卵日 + 2"]
     E --> F["下次经期<br/>D0 + 周期长度"]
 ```
 
-> 以 28 天周期、5 天经期为例：排卵日 = D0+13，易孕期 = D0+8 起，黄体期 = D0+15 起。
+> 以 28 天周期、5 天经期为例：预测排卵日 = D0+14，易孕期 = D0+9 起，黄体期 = D0+16 起；有试纸 / 体温记录时以实测信号为准。
 
 ---
 
@@ -437,16 +450,17 @@ dir  = Directory('${base.path}/$_dirName');
 - 文件名：
   - CSV：`zhixu_yyyyMMdd_HHmmss.csv`
   - JSON：`zhixu_backup_yyyyMMdd_HHmmss.json`
+  - 加密备份：`zhixu_backup_enc_yyyyMMdd_HHmmss.zhixu`
 
 ### 7.2 `exportCsv(List<DailyLog>)`
 
 表头：
 
 ```csv
-date,flow,pain,moods,symptoms,weight,note
+date,flow,pain,moods,symptoms,weight,note,clots,bbt,sleep,cervicalMucus,lhTest,symptomIntensity
 ```
 
-- `moods` / `symptoms` 用 `;` 连接。
+- `moods` / `symptoms` 用 `;` 连接；`symptomIntensity` 为 `标签:等级;…`。
 - 日期只取 `yyyy-MM-dd`。
 - `note` 使用双引号包裹并转义内部双引号；空备注写成 `""`。
 - 按日期升序写入，UTF-8。
@@ -512,7 +526,18 @@ sequenceDiagram
     end
 ```
 
-### 7.6 CSV 解析器
+### 7.6 加密备份（`.zhixu`）
+
+- `exportEncryptedBackup(logs, settings, password)`：
+  - 明文备份 payload 用 **AES-256-GCM** 加密，密钥由 `PBKDF2-HMAC-SHA256(password, 随机盐, 10 万次)` 派生；
+  - 文件信封：`format / version / kdf / iterations / salt / nonce / cipherText / mac / exportedAt`；
+  - 文件内不出现任何明文记录、设置或密码。
+- `importEncryptedBackup(file, password)`：
+  - 校验格式与版本 → 派生密钥 → GCM 解密（认证失败统一提示「密码错误或文件已损坏」）→ 复用与 `importBackup` 相同的全量校验；
+  - 密码 / 文件被篡改时抛 `FormatException`，不写入任何数据。
+- 备份文件列表：`listBackups()`（JSON）与 `listEncryptedBackups()`（`.zhixu`）分别列出。
+
+### 7.7 CSV 解析器
 
 `_parseLine()` 是手写状态机，支持：
 
@@ -524,7 +549,41 @@ sequenceDiagram
 
 ---
 
-## 8. `ReportService` PDF 周期报告
+## 8. `WebDavService` WebDAV 云同步
+
+文件：[lib/services/webdav_service.dart](../../lib/services/webdav_service.dart)
+
+### 8.1 定位与安全边界
+
+- **仅手动联网**：只有用户在「设置 → WebDAV 云同步」点击「测试连接 / 立即上传 / 从云端恢复」时才发起请求，无后台自动同步。
+- 云端固定文件名 `zhixu_sync.zhixu`，上传覆盖旧文件，不产生多版本。
+- 上传内容复用 `ExportService.exportEncryptedBackup`：AES-256-GCM + 同步密码，云端始终是密文。
+- WebDAV 密码与同步密码只存系统安全存储（`zhixu.webdav.password` / `zhixu.webdav.syncPassword`），不进入 `CycleSettings`、备份、CSV、PDF。
+- `CycleSettings` 只保存非敏感字段：`webdavUrl` / `webdavUsername` / `webdavLastSyncEpochMs`。
+
+### 8.2 API
+
+| 方法 | 说明 |
+|---|---|
+| `Uri resolveFileUrl(String baseUrl)` | 目录地址 + `zhixu_sync.zhixu`，容忍结尾斜杠；非法地址抛 `WebDavException` |
+| `testConnection({url, username, password})` | `PROPFIND` + `Depth: 0`，200 / 207 视为成功 |
+| `upload({logs, settings})` | 本地加密到临时目录 → `PUT` → 清理临时目录；非 2xx 抛错 |
+| `download({settings})` | `GET` → 临时文件 → `importEncryptedBackup` → 清理 |
+
+- 认证：`Authorization: Basic base64(username:password)`；单次请求超时 20 秒。
+- 状态码映射：401 认证失败 / 403 权限不足 / 404 目录不存在或云端无文件 / 405・501 非 WebDAV / 507 空间不足。
+- 构造参数 `client` 与 `credentials` 可注入，测试使用 `package:http/testing.dart` 的 `MockClient` 与内存凭据存储。
+
+### 8.3 与设置页的协作
+
+- 保存配置：`CycleService.patchSettings()` 写地址 / 用户名；密码写安全存储。
+- 上传成功 / 恢复成功后写 `webdavLastSyncEpochMs`，设置页显示「上次同步」时间。
+- 恢复前先 `ExportService.exportBackup(..., prefix: 'pre_restore')` 生成本地备份，再 `CycleService.restoreBackup()`。
+- 同步密码至少 6 位；忘记后无法解密云端备份（云端文件没有明文恢复入口）。
+
+---
+
+## 9. `ReportService` PDF 周期报告
 
 文件：[lib/services/report_service.dart](../../lib/services/report_service.dart)
 
@@ -586,7 +645,7 @@ sequenceDiagram
 
 ---
 
-## 9. 周期异常检测规则
+## 10. 周期异常检测规则
 
 `CycleService.anomalies` 的判定（仅在对应统计非空时执行）：
 
@@ -631,7 +690,7 @@ flowchart TD
 
 ---
 
-## 10. `WidgetController` 桌面小组件桥接
+## 11. `WidgetController` 桌面小组件桥接
 
 文件：[lib/services/widget_controller.dart](../../lib/services/widget_controller.dart)
 
@@ -683,7 +742,7 @@ sequenceDiagram
 
 ---
 
-## 11. `AuthService` PIN 认证
+## 12. `AuthService` PIN 认证
 
 文件：[lib/services/auth_service.dart](../../lib/services/auth_service.dart)
 
@@ -792,7 +851,7 @@ sequenceDiagram
 
 ---
 
-## 12. 算法调用关系
+## 13. 算法调用关系
 
 ```mermaid
 graph LR
@@ -815,3 +874,51 @@ graph LR
 
 - 任何“写”操作最终都会触发 `CycleService.refresh()`，因此算法、通知、小组件始终与最新日志保持一致。
 - 纯读操作（切 Tab、改筛选）不会重算，只读取现有派生数据。
+
+---
+
+## 14. AI 智能分析与顾问
+
+### 14.1 `AIService` 路由与降级
+
+文件：[lib/services/ai_service.dart](../../lib/services/ai_service.dart)
+
+- 本地优先：`aiCloudEnabled=false` 或 Key 缺失时 `ask()` 直接走 `LocalInsight`，零网络请求。
+- 云端需二次确认：`confirmed:false` 只返回脱敏预览；`confirmed:true` 才请求 LLM，失败 / 超时 / Key 失效统一降级本地并附 `degradedReason`。
+- `remember:false` 的一次性请求（智能分析）不写入内存会话。
+- 发送体只由 `AiPayloadBuilder.build()` 产出：周期聚合值、阶段 key、内置标签频次、BMI 区间与问题文本；自定义标签、日期、备注、精确体重与任何凭据均被过滤。
+
+### 14.2 `AiAnalysisEngine` 本地智能分析
+
+文件：[lib/utils/ai_analysis_engine.dart](../../lib/utils/ai_analysis_engine.dart)
+
+输入 `AiAnalysisInput` 全部为聚合值，输出 `AiAnalysisReport`（摘要 + 若干 `AiAnalysisSection` + 等级 + 免责声明）：
+
+| 区块 | 规则 |
+|---|---|
+| 周期规律 | 周期数 ≥ 2 时按最长-最短差值分级：≤7 平稳、8–14 留意、>14 提醒；附平均周期与预测天数 |
+| 周期趋势 | 至少 4 个已结束周期时，比较近期一半与更早一半的平均周期；相差 ≥3 天升为留意 |
+| 症状与阶段 | 取 `symptomDays` 最多的阶段与前两位症状，明确“共现趋势，不代表因果” |
+| 情绪与痛感 | 最高频情绪 + 中重度痛感天数；≥3 天升为留意；同时统计痛感与低落/焦虑/易怒的同现天数与占比 |
+| 睡眠与症状 | 比较有症状日与无症状日的平均睡眠；有症状日明显更少（>0.5h）时提示优先保证睡眠 |
+| 生活方式 | 平均睡眠 <6.5h 升为留意；基础体温仅作趋势观察，不做诊断 |
+| 健康提醒 | 复用 `CycleService.anomalies`（已含免责声明），严重项升为提醒 |
+
+- 数据不足（无周期且无症状/情绪）时只返回空态，不编造数字。
+- 所有文案走 `tr()`，等级色与图标仅由 UI 决定；结果只存在内存，不落盘。
+- 页面入口：分析页卡片流顶部、AI 顾问页右上角。
+
+### 14.3 `AiAnalysisReportService` 分析报告导出
+
+文件：[lib/services/ai_analysis_report_service.dart](../../lib/services/ai_analysis_report_service.dart)
+
+- `buildPdfBytes(report, cloudText?)`：A4 PDF，包含摘要、各结论区块（等级色圆点 + 标签）、可选的云端深度分析、免责声明；与周期报告共用嵌入字体。
+- 不含逐日日期 / 备注 / 精确体重 / 自定义标签原文 / 任何凭据；日期使用手写格式化，不依赖后台 intl locale 数据。
+- `saveToFile()` 写入 `<外部存储或文档目录>/Documents/luna/menstrudel/Zhixu_AI分析报告_*.pdf`；`share()` 复用 `Printing.sharePdf`。
+- 页面先落盘再分享：分享失败时仍能把已保存路径提示给用户。
+
+### 14.4 多轮追问
+
+- 分析页「继续追问」复用 `AIService.ask()`：云端每次仍走「脱敏预览 → 二次确认 → 发送」，失败降级本地；`remember:false` 不写入 AI 顾问会话。
+- 未开启联网时直接 `answerLocally()`，零网络请求。
+- 追问记录只存在当前页面内存，退出即清空。

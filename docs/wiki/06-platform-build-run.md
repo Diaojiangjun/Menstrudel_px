@@ -147,11 +147,13 @@ testWidgets('App boots and shows onboarding on first launch', (tester) async {
 | 项 | 说明 |
 |---|---|
 | `POST_NOTIFICATIONS` | Android 13+ 通知权限 |
+| `USE_BIOMETRIC` | 生物识别解锁（系统指纹 / 面容） |
+| `INTERNET` | WebDAV 云同步（仅用户手动上传 / 恢复时发起请求） |
 | `MainActivity` intent-filter | `MAIN` / `LAUNCHER`，以及 `es.antonborri.home_widget.action.LAUNCH`（小组件点击回到 App） |
 | `HomeScreenWidgetProvider` receiver | `exported=true`，监听 `APPWIDGET_UPDATE`，meta-data 指向 `@xml/widget_info` |
 | `queries` | `PROCESS_TEXT`（Flutter 文本处理插件） |
 
-主清单**没有**声明 `INTERNET` 权限，与“无联网”定位一致（debug 构建可能由 Flutter 合并 debug 清单，需以实际合并结果为准）。
+主清单**声明**了 `INTERNET` 权限，仅用于两处用户主动触发的联网能力：AI 顾问（BYOK，默认关闭）与 WebDAV 云同步（手动上传 / 恢复）。不存在后台自动联网或数据上报。
 
 ### 3.3 签名配置
 
@@ -263,15 +265,16 @@ sequenceDiagram
 | 包 | 版本约束 | 用途 | 主要使用位置 |
 |---|---|---|---|
 | `flutter` | SDK | UI 框架 | 全局 |
-| `flutter_localizations` | SDK | 中文本地化 | `main.dart` |
-| `cupertino_icons` | `^1.0.8` | iOS 风格图标 | 未显式使用（模板保留） |
-| `hive` / `hive_flutter` | `^2.2.3` / `^1.1.0` | 本地键值存储 | `StorageService` |
+| `flutter_localizations` | SDK | 中 / 繁 / 英三语言 Material 组件本地化 | `main.dart` || `cupertino_icons` | `^1.0.8` | iOS 风格图标 | 未显式使用（模板保留） |
+| `hive` / `hive_flutter` | `^2.2.3` / `^1.1.0` | 旧版数据迁移来源（一次性读取后删除 Box） | `StorageService._migrateHive` |
+| `sqflite_sqlcipher` | `^3.4.1` | SQLCipher 加密 SQLite（日志 / 设置） | `lib/services/secure_store.dart` |
 | `table_calendar` | `^3.0.9` | 月历视图 | `CalendarScreen` |
 | `fl_chart` | `^0.68.0` | 折线图 / 柱状图 | `InsightsScreen` |
 | `intl` | `^0.20.2` | 日期格式化、中文 locale | 全页面 |
 | `crypto` | `^3.0.7` | PIN 的 PBKDF2-HMAC-SHA256 派生 | `lib/utils/pin_hasher.dart` |
 | `cryptography` | `^2.7.0` | AES-GCM 包装 / 解包 Hive 数据密钥 | `lib/services/hive_key_store.dart` |
 | `flutter_secure_storage` | `^9.2.4` | PIN 凭据、失败退避与 Hive 密钥安全存储 | `pin_credential_store.dart`、`hive_key_store.dart` |
+| `local_auth` | `^3.0.2` | 系统指纹 / 面容验证（生物识别解锁） | `lib/services/biometric_service.dart` |
 | `path_provider` | `^2.1.3` | 外部/文档目录 | `ExportService`、`ReportService` |
 | `flutter_local_notifications` | `^17.2.0` | 本地通知 | `NotificationService` |
 | `timezone` | `^0.9.2` | 时区排程 | `NotificationService` |
@@ -280,6 +283,7 @@ sequenceDiagram
 | `pdf` | `^3.11.0` | PDF 生成 | `ReportService` |
 | `printing` | `^5.13.0` | 声明但**当前未 import** | 无 |
 | `open_filex` | `^4.7.0` | 打开生成的 PDF | `SettingsScreen` |
+| `http` | `^1.2.0` | AI Chat Completions 与 WebDAV 请求 | `ai_service.dart`、`webdav_service.dart` |
 
 ### 6.2 开发依赖
 
@@ -293,6 +297,8 @@ sequenceDiagram
 
 - `printing` 与 `cupertino_icons` 当前没有实际代码引用，可在确认无需求后移除，减小体积与审计面。
 - `open_filex` 依赖原生注册，首次安装后需冷启动才能调用。
+- 多语言：`MaterialApp.supportedLocales` 为 `zh_CN` / `zh_TW` / `en`；语言值存于 `CycleSettings.language`，默认 `zh`；`system` 时按系统语言解析，设置页切换后即时重建并重排通知。
+- `Intl.defaultLocale` 随语言切换（`zh_CN` / `zh_TW` / `en_US`），日期与数字格式同步变化。
 - `home_widget` 的 Android 名称必须与 `AndroidManifest.xml` 中的 receiver 类名完全一致（`HomeScreenWidgetProvider`）。
 
 ---
@@ -301,20 +307,25 @@ sequenceDiagram
 
 | 数据 | 位置 |
 |---|---|
-| 每日记录 | AES 加密 Hive Box `dailyLogsEnc`（应用私有目录） |
-| 用户设置 / 收藏 / 反馈 / PIN 标记 | AES 加密 Hive Box `settingsEnc`（应用私有目录） |
-| Hive 数据密钥（DEK） | 由 PIN 派生 KEK 或设备 KEK 通过 AES-GCM 包装后存于系统安全存储 |
+| 每日记录 / 用户设置 / 收藏 / 反馈 / PIN 标记 | SQLCipher 加密 SQLite：`<文档目录>/zhixu_secure.db`（应用私有目录） |
+| Hive 数据密钥（DEK） | 由 PIN 派生 KEK 或设备 KEK 通过 AES-GCM 包装后存于系统安全存储；同时作为 SQLCipher 密码 |
 | Hive 设备 KEK / 包装配置 | 系统安全存储：`zhixu.hive.deviceKek`、`zhixu.hive.vault` |
+| 生物识别 DEK 副本 | 系统安全存储：`zhixu.hive.biometric`（设备 KEK 包装，开启生物识别时写入） |
+| WebDAV 密码 / 同步密码 | 系统安全存储：`zhixu.webdav.password` / `zhixu.webdav.syncPassword`，不进入设置与备份 |
 | PIN salt / hash / version | 同上系统安全存储，与 Hive 密钥分开 |
 | PIN 失败次数 / 锁定截止 | 同上系统安全存储（`zhixu.pin.failedAttempts` / `zhixu.pin.lockedUntil`） |
 | CSV 导出 | `<外部存储或文档目录>/Documents/luna/menstrudel/zhixu_*.csv` |
 | JSON 备份 | 同目录 `zhixu_backup_*.json`；恢复前自动生成 `pre_restore_*.json` |
+| 加密备份 | 同目录 `zhixu_backup_enc_*.zhixu`；AES-256-GCM + PBKDF2 密码派生，文件内无明文 |
+| WebDAV 云端文件 | 用户自建服务器上的 `zhixu_sync.zhixu`；内容为同一套 AES-256-GCM 加密备份，仅手动上传 / 恢复 |
 | PDF 报告 | 同目录 `Zhixu_周期报告_*.pdf` |
 | 小组件数据 | Android SharedPreferences（由 `home_widget` 管理） |
 
-- 没有账号、没有服务端、没有网络请求。
-- 生物识别未使用；PIN 使用 PBKDF2-HMAC-SHA256 + 16 字节随机盐哈希，凭据保存在系统安全存储，不写入 Hive / 备份。
-- Hive 数据使用 256 位 AES 加密；数据密钥由 PIN 派生 KEK（已设置 PIN）或随机设备 KEK（未设置 PIN）通过 AES-GCM 包装后保存在系统安全存储。旧版 `dailyLogs` / `settings` 首次启动自动迁移为 `dailyLogsEnc` / `settingsEnc`。
+- 没有账号、没有服务端、不做后台网络请求；仅 AI 顾问（默认关闭、BYOK）与 WebDAV 云同步（手动触发）会在用户主动操作时联网。
+- 生物识别（可选）：使用 `local_auth` 调起系统指纹 / 面容；开启时把 DEK 用设备 KEK 再包一份存入 `zhixu.hive.biometric`，验证成功后解包。PIN 始终兜底，关闭生物识别会删除该副本；生物特征不会离开设备。
+- PIN 使用 PBKDF2-HMAC-SHA256 + 16 字节随机盐哈希，凭据保存在系统安全存储，不写入 Hive / 备份。
+- 数据使用 SQLCipher（`sqflite_sqlcipher`）加密落盘：`zhixu_secure.db` 的密码由 Hive 数据密钥（DEK）派生；DEK 仍由 PIN 派生 KEK 或随机设备 KEK 通过 AES-GCM 包装后保存在系统安全存储，PIN / 生物识别的解锁体系不变。
+- 首次启动自动迁移旧版 Hive：明文 `dailyLogs` / `settings` 先读、加密 `dailyLogsEnc` / `settingsEnc` 覆盖；成功后删除旧 Box 并写入 `meta.hive_migrated`，之后不再初始化 Hive。迁移失败会保留旧 Box 并进入启动错误页，避免静默丢数据。
 - JSON / CSV 导出文件仍为明文，由用户自行管理；备份中不包含 PIN 凭据。
 - 设置页「清空全部数据」会删除记录与设置、取消通知并重置小组件。
 - 卸载应用会清除 Hive 数据与 SharedPreferences；导出文件若在外部存储可能保留，需用户自行删除。
@@ -331,9 +342,9 @@ sequenceDiagram
 
 | README 描述 | 代码现状 |
 |---|---|
-| “支持面容 / 指纹 + 数字密码双模式” | 仅数字 PIN；`AuthService` 注释明确“不再使用生物识别”；`pubspec.yaml` 无 `local_auth` |
-| 技术栈列出 `local_auth` | 依赖中不存在 |
-| “无联网权限” | 主清单无 `INTERNET`，符合；但需以实际合并清单为准 |
+| “支持面容 / 指纹 + 数字密码双模式” | 已实现：PIN 为主，生物识别可选（`local_auth`），PIN 始终兜底 |
+| 技术栈列出 `local_auth` | 已加入 `local_auth ^3.0.2`，Android 使用 `FlutterFragmentActivity` + `USE_BIOMETRIC`，iOS 配置 `NSFaceIDUsageDescription` |
+| “无联网权限” | 主清单已声明 `INTERNET`，但只服务于用户主动触发的 AI 顾问与 WebDAV 云同步；无后台联网 |
 
 ### 8.2 声明但未使用的依赖
 
@@ -346,6 +357,7 @@ sequenceDiagram
 |---|---|
 | Android 13 通知权限 | 已实现：`requestPermission()` 在 Android 上检查 `areNotificationsEnabled()` 并调用 `requestNotificationsPermission()`；仍缺少“被拒绝后跳转系统设置”的引导。 |
 | PIN 安全 | PBKDF2-HMAC-SHA256 + 随机盐；凭据与失败退避保存在系统安全存储，Hive 只保留 `pinConfigured`；Hive 数据密钥由 PIN 派生 KEK 包装，启动需先输入 PIN；修改 / 关闭 PIN 需验证当前 PIN。 |
+| 生物识别解锁 | 仅已设置 PIN 时可开启；需设备支持并已录入；DEK 以设备 KEK 再包一份存安全存储，系统验证通过后解包；关闭 PIN / 清空数据会同步删除副本；`reconcileBiometric()` 在启动时清理失效副本。 |
 | 后台锁定阈值 | 固定为离开 30 秒后锁定，暂不可配置；只监听 `paused` / `resumed`。 |
 | PIN 迁移 | 旧安装中的 Hive `pinSalt/pinHash` 会在启动 `reconcile()` 时迁移到系统安全存储；更早的明文 `pinCode` 在首次验证成功后迁移，并清空 Hive 凭据。旧 `zhixu.hive.key` 会按是否存在 PIN 凭据迁移为 PIN / 设备包装；设备包装 + PIN 凭据会写入待迁移标记，下次启动要求 PIN 后完成迁移。 |
 | 小组件刷新 | `updatePeriodMillis = 0`，App 不运行时不更新；跨天倒计时可能滞后到下次打开 App。 |
