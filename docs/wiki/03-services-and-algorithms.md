@@ -887,6 +887,7 @@ graph LR
 - 云端需二次确认：`confirmed:false` 只返回脱敏预览；`confirmed:true` 才请求 LLM，失败 / 超时 / Key 失效统一降级本地并附 `degradedReason`。
 - `remember:false` 的一次性请求（智能分析）不写入内存会话。
 - 发送体只由 `AiPayloadBuilder.build()` 产出：周期聚合值、阶段 key、内置标签频次、BMI 区间与问题文本；自定义标签、日期、备注、精确体重与任何凭据均被过滤。
+- 云端深度分析要求模型只返回 JSON；`CloudAnalysis.tryParse()`（[lib/utils/ai_cloud_analysis.dart](../../lib/utils/ai_cloud_analysis.dart)）宽松解析为摘要 / 分区结论 / 建议 / 关注点，容忍 Markdown 代码围栏与前后说明文字，失败时页面回退展示原始文本。
 
 ### 14.2 `AiAnalysisEngine` 本地智能分析
 
@@ -913,6 +914,7 @@ graph LR
 文件：[lib/services/ai_analysis_report_service.dart](../../lib/services/ai_analysis_report_service.dart)
 
 - `buildPdfBytes(report, cloudText?)`：A4 PDF，包含摘要、各结论区块（等级色圆点 + 标签）、可选的云端深度分析、免责声明；与周期报告共用嵌入字体。
+- 页面把结构化云端结果转成纯文本（`CloudAnalysis.toPlainText()`）再写入 PDF；解析失败时写入原始文本。
 - 不含逐日日期 / 备注 / 精确体重 / 自定义标签原文 / 任何凭据；日期使用手写格式化，不依赖后台 intl locale 数据。
 - `saveToFile()` 写入 `<外部存储或文档目录>/Documents/luna/menstrudel/Zhixu_AI分析报告_*.pdf`；`share()` 复用 `Printing.sharePdf`。
 - 页面先落盘再分享：分享失败时仍能把已保存路径提示给用户。

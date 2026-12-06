@@ -65,6 +65,9 @@ class AIService extends ChangeNotifier {
   /// 有效联网开关（开关 && Key 存在）。
   bool get cloudEnabled => _cloudEnabled && _keyPresent;
 
+  /// 当前模型标识（仅用于界面展示来源，不含 Key 或端点凭据）。
+  String get modelName => _model;
+
   /// 是否有进行中的内存会话。
   bool get sessionActive => !_session.isEmpty;
 

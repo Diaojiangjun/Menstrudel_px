@@ -200,8 +200,8 @@ const Map<String, String> enInsights = <String, String>{
   'AI 智能分析': 'AI analysis',
   '综合周期、症状与情绪生成个性化解读':
       'Personalized insights from your cycle, symptoms, and mood',
-  '请基于以下脱敏聚合数据，给出一份结构化的周期健康分析，包含：1）周期规律与预测；2）症状、情绪与痛感频率的解读；3）值得关注的点与日常建议。只依据提供的数据，不要臆造具体日期或数值，也不要给出诊断或用药建议。':
-      'Based on the de-identified aggregate data below, produce a structured cycle health analysis covering: 1) cycle regularity and prediction; 2) interpretation of symptom, mood, and pain frequencies; 3) points to watch and everyday suggestions. Use only the data provided; do not invent specific dates or values, and do not give a diagnosis or medication advice.',
+  '请基于以下脱敏聚合数据，输出一个 JSON 对象，不要输出 JSON 之外的任何文字，也不要使用 Markdown 代码块围栏。JSON 结构为：{"summary":"一句话总体结论","sections":[{"title":"小标题","points":["要点"]}],"suggestions":["日常建议"],"attention":["需要关注的点"]}。要求：1）sections 覆盖周期规律与预测、症状/情绪/痛感解读；2）只依据提供的数据，不要臆造具体日期或数值；3）不给出诊断或用药建议；4）内容使用当前界面语言。':
+      'Based only on the de-identified aggregate data below, output a JSON object only—no text outside the JSON and no Markdown code fences. Use this structure: {"summary":"one-sentence overall conclusion","sections":[{"title":"heading","points":["point"]}],"suggestions":["daily suggestion"],"attention":["point to watch"]}. Requirements: 1) sections must cover cycle regularity and prediction plus symptom/mood/pain interpretation; 2) use only the data provided and do not invent dates or values; 3) do not give a diagnosis or medication advice; 4) write the content in English.',
   '已取消发送，仅展示本地分析。': 'Sending canceled. Showing local analysis only.',
   '联网授权已关闭，已使用本地解读': 'Online access is off; using local insights.',
   '云端分析暂不可用，已保留本地分析。':
@@ -220,6 +220,11 @@ const Map<String, String> enInsights = <String, String>{
   '去开启联网增强': 'Turn on online enhancement',
   '深度分析结果': 'Deep analysis result',
   '暂未生成云端分析': 'No cloud analysis generated yet',
+  '重新生成': 'Regenerate',
+  '模型 {model} · 生成于 {time}': 'Model {model} · Generated {time}',
+  '生成于 {time}': 'Generated {time}',
+  '需要关注': 'Points to watch',
+  '日常建议': 'Daily suggestions',
   '本次分析基于本机记录；云端仅发送聚合统计，不含具体日期、备注、精确体重或自定义标签原文。':
       'This analysis is based on on-device records. Cloud requests contain only aggregate stats—no dates, notes, exact weight, or raw custom labels.',
 
@@ -433,8 +438,8 @@ const Map<String, String> twInsights = <String, String>{
   // —— AI 智慧分析：頁面與雲端深度分析 ——
   'AI 智能分析': 'AI 智慧分析',
   '综合周期、症状与情绪生成个性化解读': '綜合週期、症狀與情緒產生個人化解讀',
-  '请基于以下脱敏聚合数据，给出一份结构化的周期健康分析，包含：1）周期规律与预测；2）症状、情绪与痛感频率的解读；3）值得关注的点与日常建议。只依据提供的数据，不要臆造具体日期或数值，也不要给出诊断或用药建议。':
-      '請基於以下去識別化聚合資料，提供一份結構化的週期健康分析，包含：1）週期規律與預測；2）症狀、情緒與痛感頻率的解讀；3）值得關注的重點與日常建議。只依據提供的資料，不要臆造具體日期或數值，也不要給出診斷或用藥建議。',
+  '请基于以下脱敏聚合数据，输出一个 JSON 对象，不要输出 JSON 之外的任何文字，也不要使用 Markdown 代码块围栏。JSON 结构为：{"summary":"一句话总体结论","sections":[{"title":"小标题","points":["要点"]}],"suggestions":["日常建议"],"attention":["需要关注的点"]}。要求：1）sections 覆盖周期规律与预测、症状/情绪/痛感解读；2）只依据提供的数据，不要臆造具体日期或数值；3）不给出诊断或用药建议；4）内容使用当前界面语言。':
+      '請基於以下去識別化聚合資料，輸出一個 JSON 物件，不要輸出 JSON 以外的任何文字，也不要使用 Markdown 程式碼圍欄。JSON 結構為：{"summary":"一句話總體結論","sections":[{"title":"小標題","points":["要點"]}],"suggestions":["日常建議"],"attention":["需要關注的重點"]}。要求：1）sections 覆蓋週期規律與預測、症狀/情緒/痛感解讀；2）只依據提供的資料，不要臆造具體日期或數值；3）不給出診斷或用藥建議；4）內容使用目前介面語言。',
   '已取消发送，仅展示本地分析。': '已取消傳送，僅顯示本地分析。',
   '联网授权已关闭，已使用本地解读': '聯網授權已關閉，已使用本地解讀',
   '云端分析暂不可用，已保留本地分析。': '雲端分析暫不可用，已保留本地分析。',
@@ -450,6 +455,11 @@ const Map<String, String> twInsights = <String, String>{
   '去开启联网增强': '去開啟聯網增強',
   '深度分析结果': '深度分析結果',
   '暂未生成云端分析': '尚未產生雲端分析',
+  '重新生成': '重新產生',
+  '模型 {model} · 生成于 {time}': '模型 {model} · 產生於 {time}',
+  '生成于 {time}': '產生於 {time}',
+  '需要关注': '需要關注',
+  '日常建议': '日常建議',
   '本次分析基于本机记录；云端仅发送聚合统计，不含具体日期、备注、精确体重或自定义标签原文。':
       '本次分析基於本機紀錄；雲端僅傳送聚合統計，不含具體日期、備註、精確體重或自訂標籤原文。',
 

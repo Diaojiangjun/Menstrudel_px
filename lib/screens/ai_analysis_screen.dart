@@ -12,6 +12,7 @@ import '../services/cycle_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 import '../utils/ai_analysis_engine.dart';
+import '../utils/ai_cloud_analysis.dart';
 import '../utils/ai_payload_builder.dart';
 import '../widgets/ai_consent_sheet.dart';
 import '../widgets/content_frame.dart';
@@ -30,9 +31,14 @@ class AiAnalysisScreen extends StatefulWidget {
 
 class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
   bool _cloudLoading = false;
-  String? _cloudText;
+
+  /// 结构化解析结果；为空时回退展示原始文本 [_cloudRawText]。
+  CloudAnalysis? _cloudAnalysis;
+  String? _cloudRawText;
   String? _cloudDegraded;
   AiSource? _cloudSource;
+  String? _cloudModel;
+  DateTime? _cloudAt;
 
   final _followUpController = TextEditingController();
   final List<_FollowUpEntry> _followUps = <_FollowUpEntry>[];
@@ -60,9 +66,10 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
 
   /// 云端深度分析使用的固定问题（会随语言切换）。
   ///
-  /// 明确要求「只依据提供的数据」，避免模型臆造未发送的阶段细节。
+  /// 明确要求只返回 JSON 且「只依据提供的数据」，避免模型臆造阶段细节；
+  /// 解析失败时页面回退展示原始文本，不会丢内容。
   String get _analysisQuestion => tr(
-    '请基于以下脱敏聚合数据，给出一份结构化的周期健康分析，包含：1）周期规律与预测；2）症状、情绪与痛感频率的解读；3）值得关注的点与日常建议。只依据提供的数据，不要臆造具体日期或数值，也不要给出诊断或用药建议。',
+    '请基于以下脱敏聚合数据，输出一个 JSON 对象，不要输出 JSON 之外的任何文字，也不要使用 Markdown 代码块围栏。JSON 结构为：{"summary":"一句话总体结论","sections":[{"title":"小标题","points":["要点"]}],"suggestions":["日常建议"],"attention":["需要关注的点"]}。要求：1）sections 覆盖周期规律与预测、症状/情绪/痛感解读；2）只依据提供的数据，不要臆造具体日期或数值；3）不给出诊断或用药建议；4）内容使用当前界面语言。',
   );
 
   /// 组装本地分析输入：全部为聚合值。
@@ -144,11 +151,11 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
       return;
     }
 
+    // 取消发送时恢复上一次的降级提示，避免旧结果失去说明。
+    final previousDegraded = _cloudDegraded;
     setState(() {
       _cloudLoading = true;
-      _cloudText = null;
       _cloudDegraded = null;
-      _cloudSource = null;
     });
 
     final question = _analysisQuestion;
@@ -163,7 +170,10 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
         );
         if (!mounted) return;
         if (!confirmed) {
-          setState(() => _cloudLoading = false);
+          setState(() {
+            _cloudLoading = false;
+            _cloudDegraded = previousDegraded;
+          });
           _showMessage(tr('已取消发送，仅展示本地分析。'));
           return;
         }
@@ -173,21 +183,18 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
           remember: false,
         );
         if (!mounted) return;
-        setState(() {
-          _cloudLoading = false;
-          _cloudText = result.text;
-          _cloudSource = result.source;
-          _cloudDegraded = result.degradedReason;
-        });
+        _applyCloudResult(result);
         return;
       }
       // 兜底：授权状态在预览后发生变化时，直接展示本地结果。
-      setState(() {
-        _cloudLoading = false;
-        _cloudText = first.text;
-        _cloudSource = first.source;
-        _cloudDegraded = first.degradedReason ?? tr('联网授权已关闭，已使用本地解读');
-      });
+      _applyCloudResult(
+        AiResult(
+          source: first.source,
+          text: first.text,
+          disclaimer: first.disclaimer,
+          degradedReason: first.degradedReason ?? tr('联网授权已关闭，已使用本地解读'),
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -197,13 +204,34 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
     }
   }
 
+  /// 落盘一次云端/降级结果：仅在云端成功时尝试结构化解析。
+  void _applyCloudResult(AiResult result) {
+    final isCloud = result.source == AiSource.cloud;
+    setState(() {
+      _cloudLoading = false;
+      _cloudSource = result.source;
+      _cloudDegraded = result.degradedReason;
+      _cloudAt = DateTime.now();
+      _cloudModel = isCloud ? AIService.instance.modelName : null;
+      _cloudAnalysis = isCloud ? CloudAnalysis.tryParse(result.text) : null;
+      _cloudRawText = isCloud && _cloudAnalysis != null ? null : result.text;
+    });
+  }
+
+  /// 导出 / 分享使用的云端正文：优先结构化文本，其次原始文本。
+  String? get _cloudReportText {
+    final analysis = _cloudAnalysis;
+    if (analysis != null) return analysis.toPlainText();
+    return _cloudRawText;
+  }
+
   Future<void> _exportReport(AiAnalysisReport report) async {
     if (_reportBusy) return;
     setState(() => _reportBusy = true);
     try {
       final path = await AiAnalysisReportService.saveToFile(
         report: report,
-        cloudText: _cloudText,
+        cloudText: _cloudReportText,
       );
       _showMessage(tr('报告已保存：{path}', {'path': path}));
     } catch (e) {
@@ -221,7 +249,7 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
       // 先落盘：即使系统没有可用分享目标，也能把路径给到用户。
       path = await AiAnalysisReportService.saveToFile(
         report: report,
-        cloudText: _cloudText,
+        cloudText: _cloudReportText,
       );
       final bytes = await File(path).readAsBytes();
       await Printing.sharePdf(
@@ -568,8 +596,15 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
                         height: AppIconSize.sm,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.auto_awesome, size: AppIconSize.sm),
-                label: Text(_cloudLoading ? tr('分析中…') : tr('生成深度分析')),
+                    : Icon(
+                        _hasCloudResult ? Icons.refresh : Icons.auto_awesome,
+                        size: AppIconSize.sm,
+                      ),
+                label: Text(
+                  _cloudLoading
+                      ? tr('分析中…')
+                      : (_hasCloudResult ? tr('重新生成') : tr('生成深度分析')),
+                ),
               ),
             )
           else
@@ -602,19 +637,25 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
               ),
             ),
           ],
-          if (_cloudText != null) ...<Widget>[
+          if (_cloudAnalysis != null) ...<Widget>[
             const SizedBox(height: AppSpacing.sp12),
+            _cloudResultHeader(palette),
+            const SizedBox(height: AppSpacing.sp8),
+            _structuredCloud(_cloudAnalysis!, palette),
+            const SizedBox(height: AppSpacing.sp8),
             Text(
-              tr('深度分析结果'),
+              tr('AI 生成，仅供参考；如有不适请咨询医生。'),
               style: TextStyle(
-                fontSize: AppTypography.bodySm,
-                fontWeight: FontWeight.w600,
-                color: palette.textPrimary,
+                fontSize: AppTypography.caption,
+                color: palette.textTertiary,
               ),
             ),
+          ] else if (_cloudRawText != null) ...<Widget>[
+            const SizedBox(height: AppSpacing.sp12),
+            _cloudResultHeader(palette),
             const SizedBox(height: AppSpacing.sp4),
             SelectableText(
-              _cloudText!,
+              _cloudRawText!,
               style: TextStyle(
                 fontSize: AppTypography.bodySm,
                 height: 1.65,
@@ -639,6 +680,148 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  bool get _hasCloudResult => _cloudAnalysis != null || _cloudRawText != null;
+
+  /// 结果标题 + 模型 / 生成时间（仅云端成功时展示模型）。
+  Widget _cloudResultHeader(ColorPalette palette) {
+    final meta = _cloudMeta;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            tr('深度分析结果'),
+            style: TextStyle(
+              fontSize: AppTypography.bodySm,
+              fontWeight: FontWeight.w600,
+              color: palette.textPrimary,
+            ),
+          ),
+        ),
+        if (meta != null)
+          Flexible(
+            child: Text(
+              meta,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: AppTypography.micro,
+                color: palette.textTertiary,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  String? get _cloudMeta {
+    if (_cloudSource != AiSource.cloud) return null;
+    final time = _cloudAt == null ? '' : _formatTime(_cloudAt!);
+    final model = _cloudModel ?? '';
+    if (model.isEmpty && time.isEmpty) return null;
+    if (model.isEmpty) return tr('生成于 {time}', {'time': time});
+    return tr('模型 {model} · 生成于 {time}', {'model': model, 'time': time});
+  }
+
+  String _formatTime(DateTime time) {
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    return DateFormat.yMMMd(locale).add_Hm().format(time);
+  }
+
+  Widget _structuredCloud(CloudAnalysis analysis, ColorPalette palette) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (analysis.summary.isNotEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppSpacing.sp12),
+            decoration: BoxDecoration(
+              color: palette.roseSoft,
+              borderRadius: AppRadius.circular(context, AppRadiusToken.md),
+            ),
+            child: Text(
+              analysis.summary,
+              style: TextStyle(
+                fontSize: AppTypography.bodySm,
+                height: 1.6,
+                fontWeight: FontWeight.w500,
+                color: palette.textPrimary,
+              ),
+            ),
+          ),
+        for (final section in analysis.sections) ...<Widget>[
+          const SizedBox(height: AppSpacing.sp12),
+          Text(
+            section.title,
+            style: TextStyle(
+              fontSize: AppTypography.bodySm,
+              fontWeight: FontWeight.w600,
+              color: palette.rosePrimary,
+            ),
+          ),
+          for (final point in section.points)
+            _cloudBullet(point, palette, palette.textTertiary),
+        ],
+        if (analysis.attention.isNotEmpty) ...<Widget>[
+          const SizedBox(height: AppSpacing.sp12),
+          Text(
+            tr('需要关注'),
+            style: TextStyle(
+              fontSize: AppTypography.bodySm,
+              fontWeight: FontWeight.w600,
+              color: AppColors.amber,
+            ),
+          ),
+          for (final item in analysis.attention)
+            _cloudBullet(item, palette, AppColors.amber),
+        ],
+        if (analysis.suggestions.isNotEmpty) ...<Widget>[
+          const SizedBox(height: AppSpacing.sp12),
+          Text(
+            tr('日常建议'),
+            style: TextStyle(
+              fontSize: AppTypography.bodySm,
+              fontWeight: FontWeight.w600,
+              color: palette.textPrimary,
+            ),
+          ),
+          for (final item in analysis.suggestions)
+            _cloudBullet(item, palette, palette.textTertiary),
+        ],
+      ],
+    );
+  }
+
+  Widget _cloudBullet(String text, ColorPalette palette, Color dot) {
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sp6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Container(
+              width: 5,
+              height: 5,
+              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sp8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: AppTypography.bodySm,
+                height: 1.6,
+                color: palette.textPrimary,
+              ),
+            ),
+          ),
         ],
       ),
     );
